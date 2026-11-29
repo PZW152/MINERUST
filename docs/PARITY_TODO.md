@@ -99,7 +99,7 @@ AI：
       `/achievement` 指令、成就的聊天公告
 - [ ] 資源包、使用統計（Snooper）、直播畫面
 - [ ] 告示牌與名字標籤的格式碼：顏色與 `§r` 已完成，粗體、斜體、底線、刪除線、亂碼（`§k`）還畫成一般字；輸入法的候選窗位置（`set_ime_cursor_area`，原版由系統決定，需確認）
-- [ ] 指令：summon、enchant、playsound、spreadplayers、testfor 等；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
+- [ ] 指令：spreadplayers、achievement、tellraw、scoreboard、debug、defaultgamemode、publish；`/summon` 還不能造的實體（經驗球、箭與丟擲物、火焰彈、畫與展示框、拴繩結、終界水晶、巨人、煙火，`EntityList.createEntityFromNBT` 這些類別的 `readFromNBT` 還沒接上）；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
 
 系統：
 - [ ] 多人與區域網路（協定 5）

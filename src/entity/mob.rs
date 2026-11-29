@@ -3219,6 +3219,24 @@ impl Mobs {
         });
     }
 
+    /// `new EntityTNTPrimed(world)` and `readEntityFromNBT`: motion and
+    /// fuse from the tag (no fuse is 0: it goes off at once).
+    pub fn tnt_from_nbt(&mut self, t: &crate::world::anvil::Nbt, pos: [f64; 3]) {
+        use crate::world::anvil::Nbt;
+        let m = t.list("Motion");
+        let d = |i: usize| match m.get(i) {
+            Some(Nbt::Double(v)) => *v,
+            _ => 0.0,
+        };
+        self.tnt.push(Tnt {
+            pos,
+            prev_pos: pos,
+            motion: [d(0), d(1), d(2)],
+            fuse: t.int("Fuse").unwrap_or(0) as i32,
+            on_ground: t.int("OnGround").unwrap_or(0) != 0,
+        });
+    }
+
     pub fn prime_tnt(&mut self, pos: [f64; 3], fuse: i32) {
         // (float)(Math.random() * (float) Math.PI * 2.0)
         let f = (math::math_random() * std::f32::consts::PI as f64 * 2.0) as f32;

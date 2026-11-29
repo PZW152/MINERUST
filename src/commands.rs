@@ -7,6 +7,7 @@ use crate::chat::ChatMsg;
 use crate::entity::living::{Difficulty, Source, SourceKind};
 use crate::item::Stack;
 use crate::item_data::{BLOCK_NAMES, ITEM_NAMES};
+use crate::world::anvil::Nbt;
 
 /// `EntityPlayer.getCommandSenderName` of the local player.
 pub const PLAYER_NAME: &str = "Player";
@@ -143,27 +144,91 @@ fn block_by_text(s: &str, notes: &mut Vec<ChatMsg>) -> Result<u16, Fail> {
 }
 
 /// The commands `help` lists, by name, with their usage key.
-const COMMANDS: [(&str, &str); 19] = [
+const COMMANDS: [(&str, &str); 25] = [
     ("clear", "commands.clear.usage"),
     ("difficulty", "commands.difficulty.usage"),
     ("effect", "commands.effect.usage"),
+    ("enchant", "commands.enchant.usage"),
     ("gamemode", "commands.gamemode.usage"),
     ("gamerule", "commands.gamerule.usage"),
     ("give", "commands.give.usage"),
     ("help", "commands.help.usage"),
     ("kill", "commands.kill.usage"),
     ("me", "commands.me.usage"),
+    ("playsound", "commands.playsound.usage"),
     ("say", "commands.say.usage"),
     ("seed", "commands.seed.usage"),
     ("setblock", "commands.setblock.usage"),
     ("setworldspawn", "commands.setworldspawn.usage"),
     ("spawnpoint", "commands.spawnpoint.usage"),
+    ("summon", "commands.summon.usage"),
+    ("tell", "commands.message.usage"),
+    ("testfor", "commands.testfor.usage"),
+    ("testforblock", "commands.testforblock.usage"),
     ("time", "commands.time.usage"),
     ("toggledownfall", "commands.downfall.usage"),
     ("tp", "commands.tp.usage"),
     ("weather", "commands.weather.usage"),
     ("xp", "commands.xp.usage"),
 ];
+
+/// `EntityList.func_151515_b`: the names `/summon` offers.
+const ENTITY_NAMES: [&str; 57] = [
+    "Arrow", "Bat", "Blaze", "Boat", "CaveSpider", "Chicken", "Cow", "Creeper", "EnderCrystal",
+    "EnderDragon", "Enderman", "EntityHorse", "EyeOfEnderSignal", "FallingSand", "Fireball",
+    "FireworksRocketEntity", "Ghast", "Giant", "Item", "ItemFrame", "LavaSlime", "LeashKnot",
+    "MinecartChest", "MinecartCommandBlock", "MinecartFurnace", "MinecartHopper", "MinecartRideable",
+    "MinecartSpawner", "MinecartTNT", "Mob", "Monster", "MushroomCow", "Ozelot", "Painting", "Pig",
+    "PigZombie", "PrimedTnt", "Sheep", "Silverfish", "Skeleton", "Slime", "SmallFireball", "SnowMan",
+    "Snowball", "Spider", "Squid", "ThrownEnderpearl", "ThrownExpBottle", "ThrownPotion", "Villager",
+    "VillagerGolem", "Witch", "WitherBoss", "WitherSkull", "Wolf", "XPOrb", "Zombie",
+];
+
+/// What `/summon` made: a mob (which can ride or be ridden) or another
+/// entity.
+#[derive(Clone, Copy)]
+enum Summoned {
+    Mob(u32),
+    Other,
+}
+
+/// Sound names from `/playsound` as the `&'static str` the events carry.
+fn intern(s: &str) -> &'static str {
+    use std::sync::Mutex;
+    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut v = NAMES.lock().unwrap();
+    if let Some(n) = v.iter().find(|n| **n == s) {
+        return n;
+    }
+    let n: &'static str = Box::leak(s.to_string().into_boxed_str());
+    v.push(n);
+    n
+}
+
+/// `CommandTestForBlock.matchesNbt`: every key of `want` matches in `have`.
+fn matches_nbt(want: &Nbt, have: Option<&Nbt>) -> bool {
+    let Some(have) = have else { return false };
+    if want.id() != have.id() {
+        return false;
+    }
+    match (want, have) {
+        (Nbt::Compound(w), Nbt::Compound(_)) => w.iter().all(|(k, v)| matches_nbt(v, have.get(k))),
+        _ => nbt_equal(want, have),
+    }
+}
+
+/// `NBTBase.equals` (a compound compares as a map)
+fn nbt_equal(a: &Nbt, b: &Nbt) -> bool {
+    match (a, b) {
+        (Nbt::Compound(x), Nbt::Compound(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| b.get(k).is_some_and(|w| nbt_equal(v, w)))
+        }
+        (Nbt::List(t, x), Nbt::List(u, y)) => {
+            t == u && x.len() == y.len() && x.iter().zip(y).all(|(v, w)| nbt_equal(v, w))
+        }
+        _ => a == b,
+    }
+}
 
 /// `CommandBase.joinNiceString`
 fn join_nice(v: &[String]) -> String {
@@ -224,7 +289,12 @@ pub fn tab_complete(text: &str) -> Vec<String> {
         let item_names = || ITEM_NAMES.iter().map(|e| e.1).collect::<Vec<_>>();
         let block_names = || BLOCK_NAMES.iter().map(|e| e.1).collect::<Vec<_>>();
         match words[0].to_lowercase().as_str() {
-            "clear" | "effect" if n == 1 => matching_last(a, &players),
+            "clear" | "effect" | "enchant" | "testfor" | "tell" | "msg" | "w" if n == 1 => {
+                matching_last(a, &players)
+            }
+            "playsound" if n == 2 => matching_last(a, &players),
+            "summon" if n == 1 => matching_last(a, &ENTITY_NAMES),
+            "testforblock" if n == 4 => matching_last(a, &block_names()),
             "difficulty" if n == 1 => matching_last(a, &["peaceful", "easy", "normal", "hard"]),
             "gamemode" if n == 1 => matching_last(a, &["survival", "creative", "adventure"]),
             "gamemode" if n == 2 => matching_last(a, &players),
@@ -757,9 +827,312 @@ impl Sim {
                     vec![PLAYER_NAME.into(), a.join(" ")],
                 ));
             }
+            "summon" => self.summon(a, bpos, out)?,
+            "enchant" => {
+                if a.len() < 2 {
+                    return Err(usage("commands.enchant.usage"));
+                }
+                if a[0] != PLAYER_NAME && a[0] != "@p" {
+                    return Err(fail("commands.generic.player.notFound", vec![]));
+                }
+                let id = parse_int(a[1], 0, 255)?;
+                let Some(held) = self.play.inv.held() else {
+                    return Err(fail("commands.enchant.noItem", vec![]));
+                };
+                if !crate::enchant::all_ids().contains(&id) {
+                    return Err(fail("commands.enchant.notFound", vec![id.to_string()]));
+                }
+                if !crate::enchant::can_apply(id, &held) {
+                    return Err(fail("commands.enchant.cantEnchant", vec![]));
+                }
+                let lvl = match a.get(2) {
+                    Some(s) => parse_int(s, 1, crate::enchant::max_level_of(id))?,
+                    None => 1,
+                };
+                let mut list = held.enchantments();
+                for &(other, olvl) in &list {
+                    if crate::enchant::all_ids().contains(&other)
+                        && !crate::enchant::can_apply_together(other, id)
+                    {
+                        return Err(fail(
+                            "commands.enchant.cantCombine",
+                            vec![format!("\u{3}{id}:{lvl}"), format!("\u{3}{other}:{olvl}")],
+                        ));
+                    }
+                }
+                // ItemStack.addEnchantment: appended to the list
+                list.push((id, lvl));
+                let sel = self.play.inv.selected;
+                self.play.inv.main[sel] = Some(held.with_enchantments(&list));
+                self.play.inv_dirty = true;
+                out.push(ChatMsg::tr("commands.enchant.success", vec![]));
+            }
+            "playsound" => {
+                if a.len() < 2 {
+                    return Err(usage("commands.playsound.usage"));
+                }
+                if a[1] != PLAYER_NAME && a[1] != "@p" {
+                    return Err(fail("commands.generic.player.notFound", vec![]));
+                }
+                let base = [bpos[0] as f64, bpos[1] as f64, bpos[2] as f64];
+                let mut p = base;
+                let mut k = 2;
+                if a.len() > k {
+                    p[0] = coord(base[0], a[k], -30_000_000, 30_000_000)?;
+                    k += 1;
+                }
+                if a.len() > k {
+                    p[1] = coord(base[1], a[k], 0, 0)?;
+                    k += 1;
+                }
+                if a.len() > k {
+                    p[2] = coord(base[2], a[k], -30_000_000, 30_000_000)?;
+                    k += 1;
+                }
+                let bounded = |s: &str, max: f64| -> Result<f64, Fail> {
+                    let v = parse_double(s)?;
+                    if v < 0.0 {
+                        return Err(fail("commands.generic.double.tooSmall", vec![format!("{v:.2}"), "0.00".into()]));
+                    }
+                    if v > max {
+                        return Err(fail("commands.generic.double.tooBig", vec![format!("{v:.2}"), format!("{max:.2}")]));
+                    }
+                    Ok(v)
+                };
+                let mut volume = 1.0;
+                let mut pitch = 1.0;
+                let mut min_volume = 0.0;
+                if a.len() > k {
+                    volume = bounded(a[k], f32::MAX as f64)?;
+                    k += 1;
+                }
+                if a.len() > k {
+                    pitch = bounded(a[k], 2.0)?;
+                    k += 1;
+                }
+                if a.len() > k {
+                    min_volume = bounded(a[k], 1.0)?;
+                }
+                let range = if volume > 1.0 { volume * 16.0 } else { 16.0 };
+                let d = [p[0] - feet[0], p[1] - feet[1], p[2] - feet[2]];
+                let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let name = intern(a[0]);
+                if dist > range {
+                    if !(min_volume > 0.0) {
+                        return Err(fail("commands.playsound.playerTooFar", vec![PLAYER_NAME.into()]));
+                    }
+                    // two blocks from the player, towards the sound
+                    let mut q = feet;
+                    if dist > 0.0 {
+                        for i in 0..3 {
+                            q[i] += d[i] / dist * 2.0;
+                        }
+                    }
+                    self.vehicle_sounds.push((name, q, min_volume as f32, pitch as f32));
+                } else {
+                    self.vehicle_sounds.push((name, p, volume as f32, pitch as f32));
+                }
+                out.push(ChatMsg::tr("commands.playsound.success", vec![a[0].into(), PLAYER_NAME.into()]));
+            }
+            "testfor" => {
+                if a.len() != 1 {
+                    return Err(usage("commands.testfor.usage"));
+                }
+                // only a command block may ask
+                return Err(fail("commands.testfor.failed", vec![]));
+            }
+            "testforblock" => {
+                if a.len() < 4 {
+                    return Err(usage("commands.testforblock.usage"));
+                }
+                let x = block_coord(bpos[0], a[0])?;
+                let y = block_coord(bpos[1], a[1])?;
+                let z = block_coord(bpos[2], a[2])?;
+                let id = block_by_text(a[3], out)? as u8;
+                let meta = match a.get(4) {
+                    Some(s) => parse_int(s, -1, 15)?,
+                    None => -1,
+                };
+                if !(0..256).contains(&y) || !self.world.loaded(x, z) {
+                    return Err(fail("commands.testforblock.outOfWorld", vec![]));
+                }
+                // Block.hasTileEntity
+                const TILE_BLOCKS: [u8; 24] = [
+                    23, 25, 36, 52, 54, 61, 62, 63, 68, 84, 116, 117, 119, 130, 137, 138, 140, 144, 146, 149, 150,
+                    151, 154, 158,
+                ];
+                let mut want = None;
+                if a.len() >= 6 && TILE_BLOCKS.contains(&id) {
+                    match crate::json_nbt::parse(&a[5..].join(" ")) {
+                        Ok(t @ Nbt::Compound(_)) => want = Some(t),
+                        Ok(_) => return Err(fail("commands.setblock.tagError", vec!["Not a valid tag".into()])),
+                        Err(e) => return Err(fail("commands.setblock.tagError", vec![e.0])),
+                    }
+                }
+                let cur = self.world.block(x, y, z);
+                if cur != id {
+                    let name = |b: u8| format!("\u{4}{b}:0");
+                    return Err(fail(
+                        "commands.testforblock.failed.tile",
+                        vec![x.to_string(), y.to_string(), z.to_string(), name(cur), name(id)],
+                    ));
+                }
+                if meta > -1 {
+                    let m = self.world.peek_meta(x, y, z) as i32;
+                    if m != meta {
+                        return Err(fail(
+                            "commands.testforblock.failed.data",
+                            vec![x.to_string(), y.to_string(), z.to_string(), m.to_string(), meta.to_string()],
+                        ));
+                    }
+                }
+                if let Some(want) = want {
+                    let have = self.play.tiles_nbt(x >> 4, z >> 4).into_iter().find(|t| {
+                        t.int("x") == Some(x as i64) && t.int("y") == Some(y as i64) && t.int("z") == Some(z as i64)
+                    });
+                    let Some(have) = have else {
+                        return Err(fail(
+                            "commands.testforblock.failed.tileEntity",
+                            vec![x.to_string(), y.to_string(), z.to_string()],
+                        ));
+                    };
+                    if !matches_nbt(&want, Some(&have)) {
+                        return Err(fail(
+                            "commands.testforblock.failed.nbt",
+                            vec![x.to_string(), y.to_string(), z.to_string()],
+                        ));
+                    }
+                }
+                out.push(ChatMsg::tr(
+                    "commands.testforblock.success",
+                    vec![x.to_string(), y.to_string(), z.to_string()],
+                ));
+            }
+            "tell" | "msg" | "w" => {
+                if a.len() < 2 {
+                    return Err(usage("commands.message.usage"));
+                }
+                if a[0] != PLAYER_NAME && a[0] != "@p" {
+                    return Err(fail("commands.generic.player.notFound", vec![]));
+                }
+                // the only player is the sender
+                return Err(fail("commands.message.sameTarget", vec![]));
+            }
             _ => return Err(fail("commands.generic.notFound", vec![])),
         }
         Ok(())
+    }
+
+    /// `CommandSummon.processCommand`: an entity from its name and an
+    /// optional data tag (`JsonToNBT`), with what it rides.
+    fn summon(&mut self, a: &[&str], bpos: [i32; 3], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        if a.is_empty() {
+            return Err(usage("commands.summon.usage"));
+        }
+        let mut p = [bpos[0] as f64 + 0.5, bpos[1] as f64, bpos[2] as f64 + 0.5];
+        if a.len() >= 4 {
+            p[0] = coord(p[0], a[1], -30_000_000, 30_000_000)?;
+            p[1] = coord(p[1], a[2], -30_000_000, 30_000_000)?;
+            p[2] = coord(p[2], a[3], -30_000_000, 30_000_000)?;
+        }
+        // World.blockExists((int) x, (int) y, (int) z)
+        let (bx, by, bz) = (p[0] as i32, p[1] as i32, p[2] as i32);
+        if !(0..256).contains(&by) || !self.world.loaded(bx, bz) {
+            out.push(ChatMsg::tr("commands.summon.outOfWorld", vec![]));
+            return Ok(());
+        }
+        let mut tag = Nbt::Compound(Vec::new());
+        let has_tag = a.len() >= 5;
+        if has_tag {
+            match crate::json_nbt::parse(&a[4..].join(" ")) {
+                Ok(t @ Nbt::Compound(_)) => tag = t,
+                Ok(_) => {
+                    out.push(ChatMsg::tr("commands.summon.tagError", vec!["Not a valid tag".into()]));
+                    return Ok(());
+                }
+                Err(e) => {
+                    out.push(ChatMsg::tr("commands.summon.tagError", vec![e.0]));
+                    return Ok(());
+                }
+            }
+        }
+        tag.set("id", Nbt::String(a[0].to_string()));
+        let Some(first) = self.summon_one(&tag, p, !has_tag) else {
+            out.push(ChatMsg::tr("commands.summon.failed", vec![]));
+            return Ok(());
+        };
+        // each Riding tag: made at the same place and ridden by the one above
+        let (mut rider, mut t) = (Some(first), tag);
+        while rider.is_some() {
+            let Some(r) = t.get("Riding").cloned() else { break };
+            let below = self.summon_one(&r, p, false);
+            if let (Some(Summoned::Mob(up)), Some(Summoned::Mob(down))) = (rider, below) {
+                if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == up) {
+                    m.mount = Some(down);
+                }
+            }
+            rider = below;
+            t = r;
+        }
+        out.push(ChatMsg::tr("commands.summon.success", vec![]));
+        Ok(())
+    }
+
+    /// `EntityList.createEntityFromNBT`, `setLocationAndAngles` at `p`,
+    /// `onSpawnWithEgg` for a living entity without a tag, and
+    /// `spawnEntityInWorld`.
+    fn summon_one(&mut self, tag: &Nbt, p: [f64; 3], egg: bool) -> Option<Summoned> {
+        let mut t = tag.clone();
+        t.set(
+            "Pos",
+            Nbt::List(6, vec![Nbt::Double(p[0]), Nbt::Double(p[1]), Nbt::Double(p[2])]),
+        );
+        // a Minecart of Type 0, 1, 2 is one of the three carts
+        if t.string("id") == Some("Minecart") {
+            let id = match t.int("Type").unwrap_or(0) {
+                0 => Some("MinecartRideable"),
+                1 => Some("MinecartChest"),
+                2 => Some("MinecartFurnace"),
+                _ => None,
+            };
+            if let Some(id) = id {
+                t.set("id", Nbt::String(id.into()));
+            }
+            if let Nbt::Compound(v) = &mut t {
+                v.retain(|e| e.0 != "Type");
+            }
+        }
+        let id = t.string("id")?.to_string();
+        match id.as_str() {
+            "Item" => {
+                let mut r = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
+                self.play.item_from_nbt(&t, &mut r);
+                self.world.rand = r;
+                Some(Summoned::Other)
+            }
+            "FallingSand" => {
+                self.play.falling_from_nbt(&t);
+                Some(Summoned::Other)
+            }
+            "PrimedTnt" => {
+                self.mobs.tnt_from_nbt(&t, p);
+                Some(Summoned::Other)
+            }
+            _ if self.play.vehicle_from_nbt(&t) => Some(Summoned::Other),
+            _ => {
+                let id = self.mobs.from_nbt(&t)?;
+                if egg {
+                    let cx = crate::entity::mob::SpawnCtx::of(&mut self.world, p);
+                    let mut wr = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
+                    if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == id) {
+                        m.on_spawn(&mut wr, &cx);
+                    }
+                    self.mobs.finish_jockey(id, &mut wr, &cx);
+                    self.world.rand = wr;
+                }
+                Some(Summoned::Mob(id))
+            }
+        }
     }
 }
 
@@ -883,6 +1256,62 @@ mod tests {
         let m = run(&mut sim, "/xp 3L");
         assert_eq!(m[0].key, "commands.xp.success.levels");
         assert_eq!(sim.splayer.xp_level, 3);
+    }
+
+    /// CommandSummon (with a JsonToNBT data tag and a mount),
+    /// CommandEnchant, CommandPlaySound, CommandTestFor,
+    /// CommandTestForBlock and CommandMessage.
+    #[test]
+    fn summon_enchant_and_friends() {
+        use crate::entity::mob::Kind;
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        for _ in 0..20 {
+            sim.step(&[], &mut Vec::new());
+        }
+        let before = sim.mobs.list.len();
+        let m = run(&mut sim, "/summon Zombie ~ ~ ~2 {CustomName:\"Bob\",IsBaby:1b,Riding:{id:Chicken}}");
+        assert_eq!(m[0].key, "commands.summon.success", "{m:?}");
+        assert!(sim.mobs.list.len() >= before + 2);
+        let z = sim.mobs.list.iter().find(|m| m.kind == Kind::Zombie && m.custom_name == "Bob").unwrap();
+        assert!(z.is_child());
+        let mount = z.mount.expect("rides the chicken");
+        assert!(sim.mobs.list.iter().any(|m| m.id == mount && m.kind == Kind::Chicken));
+        assert_eq!(run(&mut sim, "/summon Mob")[0].key, "commands.summon.failed");
+        assert_eq!(run(&mut sim, "/summon Pig ~ ~ ~ {a:[1}")[0].key, "commands.summon.tagError");
+        assert_eq!(run(&mut sim, "/summon MinecartRideable")[0].key, "commands.summon.success");
+        assert_eq!(run(&mut sim, "/summon Item ~ ~ ~ {Item:{id:264,Count:3b}}")[0].key, "commands.summon.success");
+        // enchant the held item
+        let sel = sim.play.inv.selected;
+        sim.play.inv.main = [None; 36];
+        assert_eq!(run(&mut sim, "/enchant Player 16")[0].key, "commands.enchant.noItem");
+        run(&mut sim, "/give Player diamond_sword");
+        assert!(sim.play.inv.main[sel].is_some_and(|s| s.id == 276));
+        assert_eq!(run(&mut sim, "/enchant Player 16 5")[0].key, "commands.enchant.success");
+        assert_eq!(run(&mut sim, "/enchant Player 17")[0].key, "commands.enchant.cantCombine");
+        assert_eq!(run(&mut sim, "/enchant Player 48")[0].key, "commands.enchant.cantEnchant");
+        assert_eq!(run(&mut sim, "/enchant Player 16 6")[0].key, "commands.generic.num.tooBig");
+        assert_eq!(sim.play.inv.main[sel].unwrap().enchantments(), vec![(16, 5)]);
+        // playsound and the rest
+        let mut ev = Vec::new();
+        sim.step(&[Command::Chat("/playsound random.levelup Player".into())], &mut ev);
+        assert!(ev.iter().any(|e| matches!(e, Event::Sounds(v) if v.iter().any(|s| s.0 == "random.levelup"))));
+        assert_eq!(run(&mut sim, "/playsound a.b Player ~100 ~ ~")[0].key, "commands.playsound.playerTooFar");
+        assert_eq!(run(&mut sim, "/testfor Player")[0].key, "commands.testfor.failed");
+        assert_eq!(run(&mut sim, "/tell Player hi")[0].key, "commands.message.sameTarget");
+        let f = sim.play.player.0;
+        let (x, y, z) = (f[0].floor() as i32, (f[1] + 0.5).floor() as i32 - 1, f[2].floor() as i32);
+        let b = sim.world.block(x, y, z);
+        let name = crate::item_data::BLOCK_NAMES.iter().find(|e| e.0 == b as u16).unwrap().1;
+        assert_eq!(run(&mut sim, &format!("/testforblock ~ ~-1 ~ {name}"))[0].key, "commands.testforblock.success");
+        assert_eq!(run(&mut sim, "/testforblock ~ ~-1 ~ bedrock")[0].key, "commands.testforblock.failed.tile");
     }
 }
 

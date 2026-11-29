@@ -32,6 +32,7 @@ mod item_table;
 mod item_tag;
 mod item_text;
 mod item_use;
+mod json_nbt;
 mod java;
 mod lang;
 mod map;

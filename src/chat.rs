@@ -56,6 +56,17 @@ fn arg_text(a: &str, lang: &Lang) -> String {
     if let Some(k) = a.strip_prefix('\u{1}') {
         return lang.get(k).to_string();
     }
+    // \u{3}id:lvl: Enchantment.getTranslatedName
+    if let Some(r) = a.strip_prefix('\u{3}') {
+        let (id, lvl) = r.split_once(':').unwrap_or(("0", "1"));
+        return crate::item_text::enchantment_name(id.parse().unwrap_or(0), lvl.parse().unwrap_or(1), lang);
+    }
+    // \u{4}id:meta: a block's localized name
+    if let Some(r) = a.strip_prefix('\u{4}') {
+        let (id, meta) = r.split_once(':').unwrap_or(("0", "0"));
+        let st = crate::item::Stack::new(id.parse().unwrap_or(0), meta.parse().unwrap_or(0), 1);
+        return crate::item_text::display_name(&st, lang);
+    }
     if let Some(r) = a.strip_prefix('\u{2}') {
         let mut it = r.chars();
         let c = it.next().unwrap_or('f');

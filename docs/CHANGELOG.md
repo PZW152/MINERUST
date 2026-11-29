@@ -9,7 +9,8 @@
 
 ## 2026-11-29
 
-- Iron golems hold out the poppy they offer children (RenderIronGolem.renderEquippedItems with renderBlockAsItem's crossed squares, ModelIronGolem's raised right arm), timed on the client from status 11 as vanilla does. `MINERUST_GOLEM_ROSE=n` shows it for screenshots
+- Commands /summon (with JsonToNBT data tags and Riding, onSpawnWithEgg without a tag), /enchant, /playsound, /testfor, /testforblock and /tell (msg, w), in help and Tab completion
+- `70d3712` - Iron golems hold out the poppy they offer children (RenderIronGolem.renderEquippedItems with renderBlockAsItem's crossed squares, ModelIronGolem's raised right arm), timed on the client from status 11 as vanilla does. `MINERUST_GOLEM_ROSE=n` shows it for screenshots
 - `52ecc29` - Zombie sieges (VillageSiege): around midnight, one night in ten, twenty zombies come to a village of ten doors and twenty villagers the player is in, with the village as their home. Vanilla 1.7.10 never returns the spawn position from findSpawnPos, so sieges never come there; `--vanilla-parity` keeps that
 - `5998cb3` - Villages (VillageCollection, Village, VillageDoorInfo, data/villages.dat): wooden doors near villagers make a village that is their home and the iron golems'; villagers go indoors at night and in rain, stay in behind the door (RestrictOpenDoor), open and close doors, breed while there are fewer than 0.35 per door, children play and take the golem's rose; golems patrol the doors at night, spawn when there are ten villagers per golem and more than 20 doors, and attack whoever hurts a villager or a player of reputation -15 or less (DefendVillage); reputation from hits, kills and trades with the angry, happy and heart particles (S19 status 12 to 14); targets outside the home range are skipped (EntityAITarget.isWithinHomeDistance). Replaces the hand-made golem spawner
 
