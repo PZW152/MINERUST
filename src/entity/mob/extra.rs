@@ -19,6 +19,18 @@ pub struct Other {
     pub in_love: bool,
     pub sitting: bool,
     pub variant: i32,
+    /// `EntityIronGolem.getHoldRoseTick`, `EntityVillager.isMating` and
+    /// `isPlaying`
+    pub hold_rose: i32,
+    pub mating: bool,
+    pub playing: bool,
+}
+
+/// What a villager's or iron golem's village must hear of.
+#[derive(Clone, Copy, Debug)]
+pub enum VilNote {
+    /// `EntityVillager.setRevengeTarget`
+    Revenge(super::ai::Target),
 }
 
 /// A blow one mob deals another, applied once every mob has moved.

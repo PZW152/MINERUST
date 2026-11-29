@@ -352,7 +352,7 @@ pub struct Maps {
     counts_dirty: bool,
 }
 
-fn read_gz(path: &Path) -> Option<Nbt> {
+pub(crate) fn read_gz(path: &Path) -> Option<Nbt> {
     use std::io::Read;
     let data = std::fs::read(path).ok()?;
     let mut raw = Vec::new();
@@ -360,7 +360,7 @@ fn read_gz(path: &Path) -> Option<Nbt> {
     crate::world::anvil::read_nbt(&raw).ok()
 }
 
-fn write_gz(path: &Path, root: &Nbt) -> std::io::Result<()> {
+pub(crate) fn write_gz(path: &Path, root: &Nbt) -> std::io::Result<()> {
     use std::io::Write;
     let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     z.write_all(&crate::world::anvil::write_nbt(root))?;

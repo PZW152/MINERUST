@@ -341,6 +341,9 @@ pub struct Game {
     clock_state: (f64, f64, Option<usize>),
     /// `Math.random` for the dials outside the Overworld.
     dial_rand: JavaRandom,
+    /// `EntityIronGolem.holdRoseTick` on the client: 400 at status 11
+    /// (also when the server took the rose away), counting down.
+    pub(crate) golem_roses: std::collections::HashMap<u32, i32>,
     /// The world spawn from `S05PacketSpawnPosition`.
     spawn_point: [i32; 3],
     /// `WorldClient`'s `doDaylightCycle`, from `S03PacketTimeUpdate`.
@@ -735,6 +738,7 @@ impl Game {
             anim_state: Vec::new(),
             compass_state: (0.0, 0.0, None),
             clock_state: (0.0, 0.0, None),
+            golem_roses: Default::default(),
             dial_rand: JavaRandom::new(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -2056,6 +2060,34 @@ impl Game {
                 }
                 Event::Tnt(list) => self.tnt = list,
                 Event::Fireballs(list) => self.fireballs = list,
+                Event::EntityStatus(list) => {
+                    for (id, st) in list {
+                        if st == 11 {
+                            self.golem_roses.insert(id, 400);
+                            continue;
+                        }
+                        let kind = match st {
+                            12 => "heart",
+                            13 => "angryVillager",
+                            14 => "happyVillager",
+                            _ => continue,
+                        };
+                        let Some(v) = self.mobs.iter().find(|v| v.id == id) else { continue };
+                        // EntityVillager.generateRandomParticles
+                        let (wd, ht) = ((v.bb[3] - v.bb[0]) as f32, (v.bb[4] - v.bb[1]) as f32);
+                        let pos = v.pos;
+                        for _ in 0..5 {
+                            let r = &mut self.particle_rand;
+                            let m = [r.next_gaussian() * 0.02, r.next_gaussian() * 0.02, r.next_gaussian() * 0.02];
+                            let p = [
+                                pos[0] + (r.next_float() * wd * 2.0 - wd) as f64,
+                                pos[1] + 1.0 + (r.next_float() * ht) as f64,
+                                pos[2] + (r.next_float() * wd * 2.0 - wd) as f64,
+                            ];
+                            self.named_particle(kind, p, m);
+                        }
+                    }
+                }
                 Event::FallDust(list) => {
                     for (p, n) in list {
                         let id = self.world.peek_block(p[0], p[1], p[2]);
@@ -2292,6 +2324,11 @@ impl Game {
             self.anim_state = vec![(0, 0); self.atlas.anims.len()];
         }
         self.tick_dials();
+        // EntityIronGolem.onLivingUpdate on the client
+        self.golem_roses.retain(|_, t| {
+            *t -= 1;
+            *t > 0
+        });
         self.tick_damaged_blocks();
         for (i, a) in self.atlas.anims.iter().enumerate() {
             let st = &mut self.anim_state[i];
@@ -3335,6 +3372,9 @@ impl Game {
         match kind {
             "portal" => self.particles.portal(p, m),
             "heart" => self.particles.heart(p, m),
+            // RenderGlobal: an EntityHeartFX half a block up, sprite 81
+            "angryVillager" => self.particles.angry_villager([p[0], p[1] + 0.5, p[2]], m),
+            "happyVillager" => self.particles.happy_villager(p, m),
             "bubble" => self.particles.bubble(p, m),
             "mobSpell" => self.particles.spell(
                 p,

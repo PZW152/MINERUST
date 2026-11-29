@@ -556,6 +556,8 @@ pub struct ServerWorld {
     pub structures: Option<Box<crate::world::structure::Structures>>,
     /// Chunks provided while `structures` was taken out.
     pending_structure_chunks: Vec<(i32, i32)>,
+    /// `World.villageCollectionObj`
+    pub villages: crate::village::Collection,
     /// `mapFeaturesEnabled`
     pub map_features: bool,
     /// `World.isRaining`
@@ -657,6 +659,7 @@ impl ServerWorld {
             gen_entities: Vec::new(),
             structures,
             pending_structure_chunks: Vec::new(),
+            villages: Default::default(),
             map_features: true,
             raining: false,
             thundering: false,

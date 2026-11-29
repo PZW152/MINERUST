@@ -7,6 +7,10 @@
 
 use super::*;
 
+#[path = "ai_village.rs"]
+mod village;
+pub use village::{Poke, Vil};
+
 /// `EntityLivingBase` another mob's AI refers to: the player or a mob.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
@@ -173,6 +177,8 @@ pub enum Ai {
     },
     /// The tasks of wolves, ocelots and iron golems.
     Pet(Pet),
+    /// The village tasks of villagers and iron golems.
+    Vil(Vil),
     // --- targetTasks ---
     HurtByTarget {
         calls_for_help: bool,
@@ -313,6 +319,11 @@ impl Mob {
     pub(super) fn set_revenge(&mut self, t: Option<Target>) {
         self.revenge = t;
         self.revenge_timer = self.ticks;
+        if self.kind == Kind::Villager {
+            if let Some(t) = t {
+                self.vil_notes.push(VilNote::Revenge(t));
+            }
+        }
     }
 
     /// `EntityLookHelper.setLookPosition`
@@ -346,7 +357,7 @@ impl Mob {
             y,
             z,
             self.kind.follow_range(),
-            true,
+            self.nav_enter,
             self.nav_break_doors(),
             self.avoids_water,
         )
@@ -811,8 +822,8 @@ fn is_class(t: Target, cls: Cls, cx: &Cx) -> bool {
     }
 }
 
-/// `EntityAITarget.isSuitableTarget` (none of the mobs here search
-/// `nearbyOnly`, has a home or an owner).
+/// `EntityAITarget.isSuitableTarget` without `nearbyOnly` (its callers
+/// do that part) or an owner.
 fn is_suitable_target(m: &Mob, t: Option<Target>, check_sight: bool, cx: &Cx) -> bool {
     let Some(t) = t else { return false };
     if t == Target::Mob(m.id) {
@@ -824,6 +835,10 @@ fn is_suitable_target(m: &Mob, t: Option<Target>, check_sight: bool, cx: &Cx) ->
     }
     // EntityPlayer.capabilities.disableDamage
     if t == Target::Player && !cx.player.attackable {
+        return false;
+    }
+    let f = crate::village::block_pos(v.pos);
+    if !m.within_home(f[0], f[1], f[2]) {
         return false;
     }
     if check_sight && !m.can_see_view(cx.w, &v) {
@@ -864,6 +879,7 @@ impl Ai {
     fn mutex(&self) -> i32 {
         match self {
             Ai::Pet(p) => p.mutex(),
+            Ai::Vil(v) => v.mutex(),
             Ai::Swimming => 4,
             Ai::Panic { .. } | Ai::Wander { .. } | Ai::CreeperSwell { .. } => 1,
             Ai::MoveTowardsRestriction { .. } => 1,
@@ -881,6 +897,7 @@ impl Ai {
     fn should_execute(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         match self {
             Ai::Pet(p) => p.should_execute(m, cx),
+            Ai::Vil(v) => v.should_execute(m, cx),
             // isEntityAlive, ridden by a player, and boosted or canBeSteered
             // (EntityPig: the rider holds a carrot on a stick)
             Ai::ControlledByPlayer { boosted, .. } => {
@@ -1152,6 +1169,7 @@ impl Ai {
     fn continue_executing(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         match self {
             Ai::Pet(p) => p.continue_executing(m, cx),
+            Ai::Vil(v) => v.continue_executing(m, cx),
             Ai::Panic { .. } | Ai::Wander { .. } | Ai::AvoidEntity { .. } | Ai::FleeSun { .. } => {
                 !m.no_path()
             }
@@ -1216,6 +1234,7 @@ impl Ai {
                 m.try_move_to_xyz(cx.w, pos[0], pos[1], pos[2], *speed);
             }
             Ai::Pet(p) => p.start_executing(m, cx),
+            Ai::Vil(v) => v.start_executing(m, cx),
             Ai::Tempt { avoid_water, .. } => {
                 *avoid_water = m.avoids_water;
                 m.avoids_water = false;
@@ -1332,7 +1351,11 @@ impl Ai {
                 *time = -1;
             }
             Ai::CreeperSwell { target } => *target = None,
-            Ai::Pet(p) => p.reset_task(m),
+            Ai::Pet(p) => p.reset_task(m, cx),
+            Ai::Vil(v) => {
+                v.reset_task(m);
+                v.reset_with_world(cx);
+            }
             Ai::AvoidEntity { closest, .. } => *closest = None,
             Ai::RestrictSun => m.avoid_sun = false,
             Ai::EatGrass { timer } => *timer = 0,
@@ -1347,6 +1370,7 @@ impl Ai {
     fn update_task(&mut self, m: &mut Mob, cx: &mut Cx) {
         match self {
             Ai::Pet(p) => p.update_task(m, cx),
+            Ai::Vil(v) => v.update_task(m, cx),
             Ai::BreakDoor {
                 pos,
                 stopped,
@@ -2107,8 +2131,6 @@ fn build(m: &mut Mob) {
         }
         Kind::Villager => {
             t.add(0, Ai::Swimming);
-            t.add(1, Ai::Pet(Pet::TradePlayer));
-            t.add(1, Ai::Pet(Pet::LookAtTradePlayer { look_time: 0 }));
             t.add(
                 1,
                 Ai::AvoidEntity {
@@ -2120,6 +2142,9 @@ fn build(m: &mut Mob) {
                     path: None,
                 },
             );
+            t.add(1, Ai::Pet(Pet::TradePlayer));
+            t.add(1, Ai::Pet(Pet::LookAtTradePlayer { look_time: 0 }));
+            village::villager_tasks(t);
             t.add(9, watch2(player, 3.0, 1.0));
             t.add(9, watch2(Cls::Kind(Kind::Villager), 5.0, 0.02));
             t.add(9, wander(0.6));
@@ -2137,9 +2162,14 @@ pub(super) fn update(m: &mut Mob, cx: &mut Cx) {
         m.growing_age = 6000;
         m.in_love = 0;
     }
-    if m.kind == Kind::IronGolem && m.attack_timer > 0 {
+    if m.kind == Kind::IronGolem {
         // EntityIronGolem.onLivingUpdate
-        m.attack_timer -= 1;
+        if m.attack_timer > 0 {
+            m.attack_timer -= 1;
+        }
+        if m.hold_rose > 0 {
+            m.hold_rose -= 1;
+        }
     }
     // EntityLivingBase.onEntityUpdate: the attacker is forgotten after 100
     // ticks, or once it is dead
@@ -2162,6 +2192,13 @@ pub(super) fn update(m: &mut Mob, cx: &mut Cx) {
     }
     m.tasks = t;
     m.nav_update(cx.w);
+    // updateAITick
+    if matches!(m.kind, Kind::Villager | Kind::IronGolem) {
+        village::village_tick(m, cx);
+    }
+    if m.kind == Kind::Villager {
+        villager_restock(m, cx);
+    }
     m.move_helper();
     m.look_update();
     m.target_player = m.attack_target == Some(Target::Player);
@@ -2844,12 +2881,17 @@ impl Pet {
             Pet::MoveTowardsTarget { speed, pos, .. } => {
                 m.try_move_to_xyz(cx.w, pos[0], pos[1], pos[2], *speed);
             }
-            Pet::LookAtVillager { look_time, .. } => *look_time = 400,
+            Pet::LookAtVillager { look_time, .. } => {
+                *look_time = 400;
+                // setHoldingRose(true)
+                m.hold_rose = 400;
+                cx.out.states.push((m.id, 11));
+            }
             Pet::OcelotAttack { .. } | Pet::Mate { .. } => {}
         }
     }
 
-    fn reset_task(&mut self, m: &mut Mob) {
+    fn reset_task(&mut self, m: &mut Mob, cx: &mut Cx) {
         match self {
             Pet::Beg { .. } => m.begging = false,
             // setCustomer(null)
@@ -2877,7 +2919,12 @@ impl Pet {
                 m.clear_path();
             }
             Pet::MoveTowardsTarget { target, .. } => *target = None,
-            Pet::LookAtVillager { villager, .. } => *villager = None,
+            Pet::LookAtVillager { villager, .. } => {
+                *villager = None;
+                // setHoldingRose(false)
+                m.hold_rose = 0;
+                cx.out.states.push((m.id, 11));
+            }
             Pet::Mate { mate, delay, .. } => {
                 *mate = None;
                 *delay = 0;
@@ -3275,6 +3322,14 @@ fn build_pet(m: &mut Mob) {
                     target: None,
                 }),
             );
+            t.add(3, village::move_through_village(0.6, true));
+            t.add(
+                4,
+                Ai::MoveTowardsRestriction {
+                    speed: 1.0,
+                    pos: [0.0; 3],
+                },
+            );
             t.add(
                 5,
                 Ai::Pet(Pet::LookAtVillager {
@@ -3285,6 +3340,7 @@ fn build_pet(m: &mut Mob) {
             t.add(6, wander(0.6));
             t.add(7, watch(Cls::Player, 6.0));
             t.add(8, look_idle());
+            tt.add(1, village::defend_village());
             tt.add(2, hurt_by_target(false));
             tt.add(
                 3,

@@ -49,6 +49,7 @@ mod shapes;
 mod sim;
 mod stats;
 mod util;
+mod village;
 mod world;
 
 use game::{Config, Game, Request};

@@ -503,6 +503,22 @@ impl Particles {
     }
 
     /// `EntityHeartFX`
+    /// `"angryVillager"`: an `EntityHeartFX` on sprite 81, white.
+    pub fn angry_villager(&mut self, pos: [f64; 3], m: [f64; 3]) {
+        let mut p = self.moving(pos, [0.0; 3]);
+        for (v, a) in p.motion.iter_mut().zip(m) {
+            *v = *v * 0.01 + a;
+        }
+        p.motion[1] += 0.1;
+        p.scale *= 0.75 * 2.0;
+        p.base_scale = p.scale;
+        p.max_age = 16;
+        p.kind = Kind::Heart;
+        p.sprite = Sprite::Index(81);
+        p.color = [1.0, 1.0, 1.0, 1.0];
+        self.add(p);
+    }
+
     pub fn heart(&mut self, pos: [f64; 3], m: [f64; 3]) {
         let mut p = self.moving(pos, [0.0; 3]);
         for (v, a) in p.motion.iter_mut().zip(m) {

@@ -246,6 +246,9 @@ pub enum Event {
     BoneMeal([i32; 3]),
     /// Particles from mobs: kind, position, motion.
     Particles(Vec<crate::entity::mob::Puff>),
+    /// `S19PacketEntityStatus` for mobs: id and status (11 the golem's
+    /// rose, 12 hearts, 13 angry and 14 happy villager particles).
+    EntityStatus(Vec<(u32, u8)>),
     /// `playAuxSFX(2006)`: the dust of hard landings (block, `ceil(fall - 3)`).
     FallDust(Vec<([i32; 3], i32)>),
     /// The player moved to another dimension: drop every chunk and stand here.
@@ -747,6 +750,9 @@ impl Sim {
         let mut world = ServerWorld::new(provider);
         world.save_dir = cfg.save_dir.clone();
         world.anvil = anvil.is_some();
+        if let Some(d) = &cfg.save_dir {
+            world.villages = crate::village::Collection::load(d);
+        }
         if let Some(d) = &cfg.save_dir {
             // data/structures.txt: the MapGenStructureData of vanilla.
             if let Ok(text) = std::fs::read_to_string(d.join("data").join("structures.txt")) {
@@ -3551,6 +3557,53 @@ impl Sim {
         events.push(Event::Portal(self.portal_ticks));
     }
 
+    /// `WorldServer.tick`: `villageCollectionObj.tick()`, with the iron
+    /// golems it spawns (`new EntityIronGolem`, `setPosition`).
+    fn tick_villages(&mut self) {
+        use crate::entity::mob::{ai::Target, Kind};
+        let villagers: Vec<_> = self
+            .mobs
+            .list
+            .iter()
+            .filter(|m| m.kind == Kind::Villager && m.health > 0.0 && !m.dead)
+            .map(|m| m.bb)
+            .collect();
+        let golems: Vec<_> = self
+            .mobs
+            .list
+            .iter()
+            .filter(|m| m.kind == Kind::IronGolem && m.health > 0.0 && !m.dead)
+            .map(|m| m.bb)
+            .collect();
+        let alive_ids: Vec<u32> = self
+            .mobs
+            .list
+            .iter()
+            .filter(|m| m.health > 0.0 && !m.dead)
+            .map(|m| m.id)
+            .collect();
+        let alive_player = self.splayer.living.health > 0.0;
+        let alive = move |t: Target| match t {
+            Target::Player => alive_player,
+            Target::Mob(id) => alive_ids.contains(&id),
+        };
+        let mut v = std::mem::take(&mut self.world.villages);
+        let spawns = v.tick(
+            &mut self.world,
+            &crate::village::Ents {
+                villagers: &villagers,
+                golems: &golems,
+                alive: &alive,
+            },
+        );
+        self.world.villages = v;
+        for p in spawns {
+            let mut g = self.mobs.make(Kind::IronGolem, p, 0.0);
+            g.set_position(p[0], p[1], p[2]);
+            self.mobs.list.push(g);
+        }
+    }
+
     /// Creates the world of a dimension (or fetches it from the parked ones).
     fn take_world(&mut self, dim: i32) -> Parked {
         if let Some(i) = self.parked.iter().position(|p| p.dim == dim) {
@@ -3561,6 +3614,11 @@ impl Sim {
         let mut world = ServerWorld::new(provider);
         world.save_dir = self.dim_dir(dim);
         world.total_time = self.world.total_time;
+        // WorldServerMulti: its own VillageCollection read from the
+        // overworld's file, never saved
+        if let Some(b) = &self.base_dir {
+            world.villages = crate::village::Collection::load(b);
+        }
         world.anvil = self.world.anvil;
         let mut mobs = crate::entity::mob::Mobs::default();
         let mut tiles = std::collections::BTreeMap::new();
@@ -4088,6 +4146,12 @@ impl Sim {
             return Ok(());
         };
         self.maps.save()?;
+        // data/villages.dat: the overworld's VillageCollection
+        if self.dim == 0 {
+            self.world.villages.save(&base)?;
+        } else if let Some(p) = self.parked.iter().find(|p| p.dim == 0) {
+            p.world.villages.save(&base)?;
+        }
         // ServerConfigurationManager.writePlayerData → saveStatFile
         self.stats_file.save_stat_file()?;
         // Shutdown can apply commands and save before a tick reports changes.
@@ -4390,7 +4454,7 @@ impl Sim {
         if crate::gamerules::bool("doMobSpawning") {
             mob::natural_spawning(&mut self.world, &mut self.mobs, feet, self.spawn, animals);
         }
-        mob::village_golems(&mut self.world, &mut self.mobs);
+        self.tick_villages();
         // forget targets that are gone
         if let Some(id) = self.last_attacked {
             if !self.mobs.list.iter().any(|m| m.id == id && m.health > 0.0) {
@@ -4433,9 +4497,11 @@ impl Sim {
         let mut explosions = Vec::new();
         let mut particles = Vec::new();
         let mut dust = Vec::new();
+        let mut states = Vec::new();
         let mut rnd = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
         for o in outs {
             dust.extend(o.dust);
+            states.extend(o.states);
             // the mobs' applyEntityCollision on the player (addVelocity)
             if o.player_push != [0.0; 3] {
                 for a in 0..3 {
@@ -4488,6 +4554,9 @@ impl Sim {
         }
         if !dust.is_empty() {
             events.push(Event::FallDust(dust));
+        }
+        if !states.is_empty() {
+            events.push(Event::EntityStatus(states));
         }
         let r2 = ((self.view + 1) * 16) as f64;
         let views: Vec<MobView> = self
@@ -8155,6 +8224,95 @@ mod tests {
         assert!(knocks > 0, "the zombie knocked");
         assert_ne!(sim.world.block(x + 4, y + 2, z + 5), block::WOODEN_DOOR, "the door broke");
         assert_ne!(sim.world.block(x + 4, y + 1, z + 5), block::WOODEN_DOOR, "both halves");
+    }
+
+    /// `VillageCollection`: the doors around villagers make a village,
+    /// which becomes their home; with more than three doors per villager
+    /// two grown villagers have a child (`EntityAIVillagerMate`). Hitting a
+    /// villager costs reputation and makes the player an aggressor the
+    /// iron golem goes after (`EntityAIDefendVillage`).
+    #[test]
+    fn villages_from_doors() {
+        use crate::entity::mob::{ai::Target, Kind};
+        let (mut sim, x, y, z) = redstone_sim();
+        arena(&mut sim, x, y, z);
+        sim.play.mode = GameMode::Survival;
+        // a roofed hall east of a row of ten doors: inside is east
+        for dz in 0..12 {
+            for dx in 7..14 {
+                sim.world.set_block(x + dx, y + 3, z + dz, block::STONE, 0, 3);
+            }
+        }
+        for dz in 0..10 {
+            sim.world.set_block(x + 6, y + 1, z + dz, block::WOODEN_DOOR, 0, 2);
+            sim.world.set_block(x + 6, y + 2, z + dz, block::WOODEN_DOOR, 8, 2);
+        }
+        let feet = [x as f64 - 1.5, (y + 1) as f64, z as f64 + 12.5];
+        let mut r = JavaRandom::new(5);
+        let before: Vec<u32> = sim.mobs.list.iter().map(|m| m.id).collect();
+        let a = sim.mobs.spawn(Kind::Villager, [x as f64 + 9.5, (y + 1) as f64, z as f64 + 4.5], 0.0, &mut r);
+        let b = sim.mobs.spawn(Kind::Villager, [x as f64 + 10.5, (y + 1) as f64, z as f64 + 6.5], 0.0, &mut r);
+        let mut born = None;
+        let mut hearts = 0;
+        for _ in 0..12000 {
+            let mut ev = Vec::new();
+            sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
+            for e in ev {
+                if let Event::EntityStatus(v) = e {
+                    hearts += v.iter().filter(|s| s.1 == 12).count();
+                }
+            }
+            born = sim
+                .mobs
+                .list
+                .iter()
+                .find(|m| {
+                    m.kind == Kind::Villager
+                        && m.growing_age < 0
+                        && !before.contains(&m.id)
+                        && (m.pos[0] - x as f64).abs() < 20.0
+                        && (m.pos[2] - z as f64).abs() < 20.0
+                })
+                .map(|m| m.id);
+            if born.is_some() {
+                break;
+            }
+        }
+        let vs: Vec<_> = sim.world.villages.villages.iter().filter(|v| v.doors.iter().any(|d| d.x == x + 6)).collect();
+        assert_eq!(vs.len(), 1, "one village");
+        assert_eq!(vs[0].doors.len(), 10);
+        assert!(vs[0].doors.iter().all(|d| d.idx == 2 && d.idz == 0), "inside is east");
+        let m = sim.mobs.list.iter().find(|m| m.id == a).unwrap();
+        assert_eq!(m.home, Some(vs[0].center));
+        assert_eq!(m.home_dist, 19.0);
+        let child = born.expect("a child was born");
+        assert!(hearts > 0, "hearts while mating");
+        let c = sim.mobs.list.iter().find(|m| m.id == child).unwrap();
+        assert_eq!(c.growing_age, -24000);
+        // the player hits a villager: -1 reputation, an aggressor
+        let g = sim.mobs.spawn(Kind::IronGolem, [x as f64 + 3.5, (y + 1) as f64, z as f64 + 12.5], 0.0, &mut r);
+        let mut out = crate::entity::mob::Outcome::default();
+        assert!(sim.mobs.attack(a, 1.0, feet, 0.0, &mut out));
+        let mut angry = false;
+        let mut targeted = false;
+        for _ in 0..300 {
+            let mut ev = Vec::new();
+            sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
+            for e in ev {
+                if let Event::EntityStatus(v) = e {
+                    angry |= v.iter().any(|s| s.0 == a && s.1 == 13);
+                }
+            }
+            let gm = sim.mobs.list.iter().find(|m| m.id == g).unwrap();
+            if gm.attack_target == Some(Target::Player) {
+                targeted = true;
+                break;
+            }
+        }
+        assert!(angry, "angry villager particles");
+        let vid = sim.mobs.list.iter().find(|m| m.id == a).unwrap().village.unwrap();
+        assert_eq!(sim.world.villages.get(vid).unwrap().reputation_of("Player"), -1);
+        assert!(targeted, "the golem defends the village");
     }
 
     /// `EntityZombie.attackEntityFrom` on Hard: a zombie whose

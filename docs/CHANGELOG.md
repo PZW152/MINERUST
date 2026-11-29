@@ -7,9 +7,13 @@
 2026-11-20 以前的長篇開發日誌（每次的驗證方式、量測數字、找到的原因）保存在 git 歷史裡：
 `git show c57b73a:docs/HANDOFF.md` 的第 9 節。
 
+## 2026-11-29
+
+- Villages (VillageCollection, Village, VillageDoorInfo, data/villages.dat): wooden doors near villagers make a village that is their home and the iron golems'; villagers go indoors at night and in rain, stay in behind the door (RestrictOpenDoor), open and close doors, breed while there are fewer than 0.35 per door, children play and take the golem's rose; golems patrol the doors at night, spawn when there are ten villagers per golem and more than 20 doors, and attack whoever hurts a villager or a player of reputation -15 or less (DefendVillage); reputation from hits, kills and trades with the angry, happy and heart particles (S19 status 12 to 14); targets outside the home range are skipped (EntityAITarget.isWithinHomeDistance). Replaces the hand-made golem spawner
+
 ## 2026-11-28
 
-- Wolves take (damage + 1) / 2 from other mobs, their arrows included (EntityWolf.attackEntityFrom)
+- `9252ee2` - Wolves take (damage + 1) / 2 from other mobs, their arrows included (EntityWolf.attackEntityFrom)
 - `140ecb8` - Chunks keep their InhabitedTime in Anvil saves (it was written as 0), so the regional difficulty that grows where the player spends time survives a reload. (1.7.10's level.dat has no Difficulty, which lives in options.txt; that to-do item was wrong and is gone)
 - `8c82e71` - Jockeys survive a reload: a mob riding another is saved as one entry with its mount under `Riding` (Entity.writeToNBTOptional, writeMountToNBT) and mounted again on load (AnvilChunkLoader), and chickens keep IsChickenJockey
 - `af89d1b` - Tab completes in chat (GuiChat.autocompletePlayerNames with MinecraftServer.getPossibleCompletions): command names, then each command's arguments (game rules and true/false, game modes, difficulties, time set/add and day/night, weather, item and block names for give and setblock, the player's name), the common prefix first, then cycling with the choices listed in one chat line that replaces itself (printChatMessageWithOptionalDeletion)

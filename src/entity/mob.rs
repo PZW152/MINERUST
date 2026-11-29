@@ -17,7 +17,7 @@ mod extra;
 pub mod horse;
 pub mod wither;
 mod nether;
-pub use extra::{village_golems, Other, Puff, Strike};
+pub use extra::{Other, Puff, Strike, VilNote};
 pub use nether::Fireball;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -530,6 +530,28 @@ pub struct Mob {
     pub reset_time: i32,
     pub needs_init: bool,
     pub customer: bool,
+    /// `EntityVillager.lastBuyingPlayer` is set (the last trade of the
+    /// list was the player's).
+    pub last_buyer: bool,
+    /// `villageObj` (a `Village` id), `randomTickDivider` /
+    /// `homeCheckTimer`, `isMating`, `isPlaying`, `isLookingForHome`.
+    pub village: Option<u32>,
+    pub village_timer: i32,
+    pub mating: bool,
+    pub playing: bool,
+    pub looking_for_home: bool,
+    /// `EntityIronGolem.holdRoseTick`
+    pub hold_rose: i32,
+    /// `PathNavigate.canPassClosedWoodenDoors` / `canPassOpenWoodenDoors`
+    pub nav_break: bool,
+    pub nav_enter: bool,
+    /// What happened to the mob outside its own tick that its village
+    /// must hear of (`setRevengeTarget`, `onDeath`), handled with the
+    /// world at hand.
+    pub vil_notes: Vec<VilNote>,
+    /// The entity of the blow that killed the mob (`onDeath`'s
+    /// `DamageSource.getEntity`).
+    pub killer: Option<ai::Target>,
     // per-kind state
     /// Sheep fleece colour / villager profession / skeleton type.
     pub variant: i32,
@@ -940,6 +962,18 @@ impl Mob {
             reset_time: 0,
             needs_init: false,
             customer: false,
+            last_buyer: false,
+            village: None,
+            village_timer: 0,
+            mating: false,
+            playing: false,
+            looking_for_home: false,
+            hold_rose: 0,
+            // setBreakDoors(true) in the zombie's and villager's constructors
+            nav_break: matches!(kind, Kind::Zombie | Kind::PigZombie | Kind::Villager),
+            nav_enter: true,
+            vil_notes: Vec::new(),
+            killer: None,
             variant: 0,
             sheared: false,
             fuse: 0,
@@ -1964,7 +1998,7 @@ impl Mob {
             h: (h + 1.0).floor() as i32,
         };
         let opts = Opts {
-            doors: true,
+            doors: self.nav_enter,
             break_doors: self.nav_break_doors(),
             avoid_water: !self.kind.animal() && self.kind != Kind::Villager,
             can_drown: true,
@@ -1997,7 +2031,7 @@ impl Mob {
     /// `PathNavigate.canPassClosedWoodenDoors`: `setBreakDoors(true)` in
     /// the zombie's and the villager's constructors
     fn nav_break_doors(&self) -> bool {
-        matches!(self.kind, Kind::Zombie | Kind::PigZombie | Kind::Villager)
+        self.nav_break
     }
 
     /// `EntityZombie.setBreakDoorsAItask`: the door breaking task at
@@ -2558,6 +2592,9 @@ impl Mob {
             }
         }
         self.health -= applied;
+        if self.health <= 0.0 {
+            self.killer = src;
+        }
         // EntityAnimal.attackEntityFrom
         self.in_love = 0;
         match self.kind {
@@ -3110,6 +3147,10 @@ pub struct Outcome {
     pub dismount: bool,
     /// `EntityAIControlledByPlayer`: the carrot on a stick wears by this much.
     pub stick_wear: i32,
+    /// `World.setEntityState` (`S19PacketEntityStatus`) for the client.
+    pub states: Vec<(u32, u8)>,
+    /// What mobs' tasks did to other mobs this tick.
+    pub pokes: Vec<(u32, ai::Poke)>,
 }
 
 /// `Entity.moveEntity` for a primed TNT box.
@@ -3519,9 +3560,38 @@ impl Mobs {
         }
     }
 
+    /// What happened to villagers since their last tick that their
+    /// village hears of (`EntityVillager.setRevengeTarget`).
+    fn village_notes(&mut self, w: &mut ServerWorld, out: &mut Outcome) {
+        for m in self.list.iter_mut() {
+            if m.vil_notes.is_empty() {
+                continue;
+            }
+            let notes = std::mem::take(&mut m.vil_notes);
+            let Some(v) = m.village.and_then(|id| w.villages.get_mut(id)) else {
+                continue;
+            };
+            for n in notes {
+                match n {
+                    VilNote::Revenge(t) => {
+                        v.add_aggressor(t);
+                        if t == ai::Target::Player {
+                            let k = if m.is_child() { -3 } else { -1 };
+                            v.add_reputation(crate::sim::commands::PLAYER_NAME, k);
+                            if m.health > 0.0 && !m.dead {
+                                out.states.push((m.id, 13));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// One tick for every mob in a loaded chunk.
     pub fn tick(&mut self, w: &mut ServerWorld, player: &PlayerInfo, out: &mut Outcome) {
         self.difficulty = player.difficulty;
+        self.village_notes(w, out);
         for i in 0..self.list.len() {
             self.list[i].hard = player.difficulty == 3;
             if let Some(t) = self.list[i].reinforce.take() {
@@ -3589,6 +3659,9 @@ impl Mobs {
                 in_love: m.in_love > 0,
                 sitting: m.sitting,
                 variant: m.variant,
+                hold_rose: m.hold_rose,
+                mating: m.mating,
+                playing: m.playing,
             })
             .collect();
         let mut strikes: Vec<Strike> = Vec::new();
@@ -3623,6 +3696,20 @@ impl Mobs {
         self.push_apart(player, out);
         ai::answer_calls(&mut self.list, &out.calls);
         out.calls.clear();
+        for (id, p) in std::mem::take(&mut out.pokes) {
+            if let Some(o) = self.list.iter_mut().find(|m| m.id == id) {
+                match p {
+                    ai::Poke::ClearPath => {
+                        o.path.clear();
+                        o.path_index = 0;
+                    }
+                    ai::Poke::DropRose => {
+                        o.hold_rose = 0;
+                        out.states.push((o.id, 11));
+                    }
+                }
+            }
+        }
         // EntityAIMate.spawnBaby: the other parent, then the young one
         for b in std::mem::take(&mut out.births) {
             if let Some(o) = self.list.iter_mut().find(|m| m.id == b.parents[1]) {
@@ -3645,6 +3732,14 @@ impl Mobs {
             }
             if b.tamed {
                 c.tamed = true;
+            }
+            if b.kind == Kind::Villager {
+                // EntityVillagerMate.giveBirth: the child's onSpawnWithEgg
+                // ("Random spawn bonus"), setEntityState(12)
+                let _ = c.rand.next_gaussian();
+                out.states.push((c.id, 12));
+                self.list.push(c);
+                continue;
             }
             c.persistent = true;
             self.list.push(c);
@@ -3857,10 +3952,40 @@ impl Mobs {
         let mut risen: Vec<([f64; 3], f32, f32, bool, [f64; 3])> = Vec::new();
         let mut i = 0;
         while i < self.list.len() {
+            // the killer is an IMob
+            let killer_hostile = match self.list[i].killer {
+                Some(ai::Target::Mob(k)) => self.list.iter().any(|o| o.id == k && o.kind.hostile()),
+                _ => false,
+            };
             let m = &mut self.list[i];
             if m.health <= 0.0 && m.death_time == 0 {
                 let by_player = m.recently_hit > 0;
                 let looting = m.looting;
+                // EntityVillager.onDeath / EntityIronGolem.onDeath
+                if let Some(v) = m.village.and_then(|id| w.villages.get_mut(id)) {
+                    let name = crate::sim::commands::PLAYER_NAME;
+                    if m.kind == Kind::Villager {
+                        match m.killer {
+                            Some(ai::Target::Player) => {
+                                v.add_reputation(name, -2);
+                            }
+                            Some(ai::Target::Mob(_)) => {
+                                if killer_hostile {
+                                    v.end_mating_season();
+                                }
+                            }
+                            None => {
+                                let p = player.feet;
+                                let d = (m.pos[0] - p[0]).powi(2) + (m.pos[1] - p[1]).powi(2) + (m.pos[2] - p[2]).powi(2);
+                                if d < 16.0 * 16.0 {
+                                    v.end_mating_season();
+                                }
+                            }
+                        }
+                    } else if m.kind == Kind::IronGolem && !m.player_made && by_player {
+                        v.add_reputation(name, -5);
+                    }
+                }
                 // attackEntityFrom: the death sound, then onDeath's drops
                 let s = mob_sound(m, true);
                 if !s.is_empty() {
@@ -4355,6 +4480,7 @@ impl Mobs {
         if r.same_ids(&last) {
             m.reset_time = 40;
             m.needs_init = true;
+            m.last_buyer = true;
         }
         if r.buy.id == 388 {
             m.wealth += r.buy.count as i32;
@@ -4493,6 +4619,8 @@ impl Mobs {
             v.pitch = z.pitch;
             let cx = SpawnCtx::of(w, z.pos);
             v.on_spawn(&mut w.rand, &cx);
+            // EntityZombie.convertToVillager: setLookingForHome
+            v.looking_for_home = true;
             if z.is_child() {
                 v.growing_age = -24000;
                 let p = v.pos;
@@ -5227,6 +5355,46 @@ fn drain_moves(m: &mut Mob, w: &mut ServerWorld, out: &mut Outcome) {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The trade part of `EntityVillager.updateAITick` (after the village
+/// part).
+fn villager_restock(m: &mut Mob, cx: &mut ai::Cx) {
+    // EntityVillager.updateAITick: after the last trade of the list, new
+    // offers (and more uses for the used-up ones) once nobody trades
+    if !m.customer && m.reset_time > 0 {
+        m.reset_time -= 1;
+        if m.reset_time <= 0 {
+            if m.needs_init {
+                let mut r = std::mem::replace(&mut m.rand, JavaRandom::new(0));
+                if let Some(list) = m.offers.as_mut() {
+                    if list.len() > 1 {
+                        for rec in list.iter_mut() {
+                            if rec.disabled() {
+                                rec.max_uses += r.next_int_n(6) + r.next_int_n(6) + 2;
+                            }
+                        }
+                    }
+                }
+                let mut sr = JavaRandom::new(r.next_long() ^ 0x7368);
+                crate::merchant::add_default(&mut m.offers, m.variant, 1, &mut r, &mut sr);
+                m.rand = r;
+                m.needs_init = false;
+                if m.last_buyer {
+                    if let Some(v) = m.village.and_then(|id| cx.w.villages.get_mut(id)) {
+                        // setEntityState(14): happy villager particles
+                        cx.out.states.push((m.id, 14));
+                        v.add_reputation(crate::sim::commands::PLAYER_NAME, 1);
+                    }
+                }
+            }
+            m.potions.add_effect(crate::potion::Effect::new(
+                crate::potion::REGENERATION,
+                200,
+                0,
+            ));
+        }
+    }
+}
+
 fn tick_mob(
     m: &mut Mob,
     w: &mut ServerWorld,
@@ -5272,34 +5440,6 @@ fn tick_mob(
         m.conversion -= boost;
         if m.conversion <= 0 {
             m.convert_now = true;
-        }
-    }
-    // EntityVillager.updateAITick: after the last trade of the list, new
-    // offers (and more uses for the used-up ones) once nobody trades
-    if m.kind == Kind::Villager && !m.customer && m.reset_time > 0 {
-        m.reset_time -= 1;
-        if m.reset_time <= 0 {
-            if m.needs_init {
-                let mut r = std::mem::replace(&mut m.rand, JavaRandom::new(0));
-                if let Some(list) = m.offers.as_mut() {
-                    if list.len() > 1 {
-                        for rec in list.iter_mut() {
-                            if rec.disabled() {
-                                rec.max_uses += r.next_int_n(6) + r.next_int_n(6) + 2;
-                            }
-                        }
-                    }
-                }
-                let mut sr = JavaRandom::new(r.next_long() ^ 0x7368);
-                crate::merchant::add_default(&mut m.offers, m.variant, 1, &mut r, &mut sr);
-                m.rand = r;
-                m.needs_init = false;
-            }
-            m.potions.add_effect(crate::potion::Effect::new(
-                crate::potion::REGENERATION,
-                200,
-                0,
-            ));
         }
     }
     // EntityAgeable.onLivingUpdate

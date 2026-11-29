@@ -14,23 +14,21 @@
    這是畫面與原版不同的主要來源。
 2. **影像設定還沒生效的項目**（第 5 節）。選單能調但畫面不變，算行為差異。
 3. **生物 AI 第二階段**（第 2 節）：馬、村民、終界使者等還在手寫的處理函式上。
-4. **生物的其餘行為**（第 2 節）：村莊資料與其上的行為等。
+4. **生物的其餘行為**（第 2 節）：殭屍圍城等。
 5. **缺少的方塊、物品、實體與介面**（第 3、4 節）。
 
 ## 2. 生物
 
 AI：
 - [ ] 馬：任務 AI 已完成；尚缺 `EntityAIRunAroundLikeCrazy` 以外的騎乘者行為（`func_110256_cu` 鬆開韁繩的特殊情況）、殭屍與骷髏馬的生成（只能用召喚）
-- [ ] 村民：開門、回屋、繁殖、跟隨鐵魔像、`setLookingForHome`、交易後的聲望與開心粒子（都需要村莊資料 `VillageCollection`；交易已完成）
-- [ ] 鐵魔像：`DefendVillage`、`MoveThroughVillage`、`MoveTowardsRestriction`（需要村莊資料）；拿花（`setHoldingRose` 只有計時，沒有畫）
+- [ ] 村莊的剩餘部分：殭屍圍城（`VillageSiege`）；村民的 `villageObj` 指向已消失的村莊時，原版仍保留舊物件到下次尋找（這裡當成沒有村莊）；被打時的聲望與憤怒粒子晚一個 tick（`setRevengeTarget` 的通知在下一個生物 tick 處理）；`EntityAIFollowGolem` 讓鐵魔像停下與丟花、`EntityAIVillagerMate` 讓對方的年齡變 6000，這兩件事在所有生物動完後才套用
+- [ ] 鐵魔像拿花：伺服器與客戶端的計時已完成（含原版客戶端在花被拿走時又顯示 400 tick 的行為），尚未畫出手上的花（`RenderIronGolem.renderEquippedItems`）與舉手的動作（`ModelIronGolem.setLivingAnimations`）
 - [ ] 豹貓 `OcelotSit` 對床與「箱子有人在用」的判斷
 - [ ] 終界使者、烈焰使者、惡魂、蝙蝠、魷魚的 `updateEntityActionState`（`extra.rs`、`nether.rs`）逐行對照原始碼
 - [ ] 蠹魚被魔法傷害（藥水）時也會召喚同伴（`DamageSource.magic`），目前只認有來源實體的傷害
-- [ ] `EntityAITarget` 的 `nearbyOnly`（`canEasilyReach`）與家的範圍（`isWithinHomeDistance`）
 
 生成與狀態：
 - [ ] 殭屍增援的剩餘部分：丟擲物、火焰彈與爆炸造成的傷害還不知道來源實體（`DamageSource.getEntity`，只看攻擊目標）；找生成點時 `checkNoEntityCollision` 只看生物、玩家與船，沒看礦車、點燃的 TNT 與掉落方塊；跟隨距離的 `Random zombie-spawn bonus` 修飾值
-- [ ] 村民的 `EntityAIRestrictOpenDoor`（夜裡關在屋裡時不開門、不破門）
 - [ ] `onSpawnWithEgg` 的其餘部分：殭屍的擊退抗性加成、跟隨距離的 `nextGaussian`、蜘蛛在困難模式的藥水效果、
       豹貓生成時的幼貓、馬的逐行核對
 - [ ] 區塊的 `InhabitedTime`：Anvil 存檔已讀寫；MINERUST 自己的存檔格式（`level.txt` 世界）還不存，重新載入從 0 開始
