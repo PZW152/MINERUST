@@ -2402,10 +2402,16 @@ fn can_easily_reach(m: &mut Mob, v: &View, delay: &mut i32, cx: &mut Cx) -> bool
     (dx * dx + dz * dz) as f64 <= 2.25
 }
 
-/// `EntityAIOcelotSit.canSitOnBlock` (beds are not in the game yet; a
-/// chest counts whether or not someone has it open)
-fn can_sit_on(w: &mut ServerWorld, p: [i32; 3]) -> bool {
-    matches!(w.block(p[0], p[1], p[2]), block::CHEST | block::LIT_FURNACE)
+/// `EntityAIOcelotSit.canSitOnBlock`: a chest no player has open
+/// (`numPlayersUsing < 1`), a lit furnace, or the foot of a bed
+pub(crate) fn can_sit_on(w: &mut ServerWorld, p: [i32; 3]) -> bool {
+    match w.block(p[0], p[1], p[2]) {
+        block::CHEST => !w.chest_users.contains(&p),
+        block::LIT_FURNACE => true,
+        // BlockBed.isBlockHeadOfBed: meta bit 8
+        block::BED => w.meta(p[0], p[1], p[2]) & 8 == 0,
+        _ => false,
+    }
 }
 
 impl Pet {

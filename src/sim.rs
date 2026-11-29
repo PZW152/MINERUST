@@ -11106,4 +11106,23 @@ mod tests {
         let s1 = draw(&s1);
         assert!(s1 > 0 && s1 < s0, "{s1} of {s0}");
     }
+
+    #[test]
+    fn cats_sit_on_free_chests_and_bed_feet() {
+        use crate::entity::mob::ai::can_sit_on;
+        let (mut sim, x, y, z) = redstone_sim();
+        let w = &mut sim.world;
+        w.set_block(x, y + 1, z, block::CHEST, 2, 3);
+        w.set_block(x + 2, y + 1, z, block::BED, 0, 3);
+        w.set_block(x + 2, y + 1, z + 1, block::BED, 8, 3);
+        w.set_block(x + 4, y + 1, z, block::LIT_FURNACE, 2, 3);
+        w.set_block(x + 6, y + 1, z, block::FURNACE, 2, 3);
+        assert!(can_sit_on(w, [x, y + 1, z]));
+        w.chest_users.insert([x, y + 1, z]);
+        assert!(!can_sit_on(w, [x, y + 1, z]), "a chest someone has open");
+        assert!(can_sit_on(w, [x + 2, y + 1, z]), "the foot of a bed");
+        assert!(!can_sit_on(w, [x + 2, y + 1, z + 1]), "not its head");
+        assert!(can_sit_on(w, [x + 4, y + 1, z]));
+        assert!(!can_sit_on(w, [x + 6, y + 1, z]), "an unlit furnace");
+    }
 }

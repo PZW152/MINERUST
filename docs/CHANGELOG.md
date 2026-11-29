@@ -9,7 +9,8 @@
 
 ## 2026-11-29
 
-- The first-person fire and underwater overlays sit under the vignette, as they are drawn with the world before GuiIngame.renderVignette
+- Tamed cats sit on the foot of a bed too, and leave a chest alone (or get up from it) while a player has it open (EntityAIOcelotSit.canSitOnBlock)
+- `f5e8280` - The first-person fire and underwater overlays sit under the vignette, as they are drawn with the world before GuiIngame.renderVignette
 - `0ad7f02` - Silverfish hurt by magic (a splash of harming, poison, an instant-damage effect) call the others out of their stone, as vanilla's DamageSource.magic check does
 - `7b43d9c` - Spiders and cave spiders have their glowing red eyes (RenderSpider.shouldRenderPass: spider_eyes added at full brightness), also on an invisible spider
 - `6faa97c` - Invisible mobs (the invisibility potion, Entity flag 5) leave out their main model and shadow; render passes and held things still show: a sheep's wool, a pig's saddle, armour, a charged creeper's swirl, an enderman's eyes and carried block (RendererLivingEntity.renderModel, Render.doRenderShadowAndFire). `--summon <Mob>:invisible` for screenshots
