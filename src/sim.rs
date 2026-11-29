@@ -4163,6 +4163,9 @@ impl Sim {
                             }
                         }
                         "chest" => m.horse_flags |= 8,
+                        "invisible" => m
+                            .potions
+                            .add_effect(crate::potion::Effect::new(crate::potion::INVISIBILITY, 6000, 0)),
                         "leash" => m.leash = Some(crate::entity::mob::Leash::Player),
                         "jockey" => {
                             m.jockey = Some(if m.kind == crate::entity::mob::Kind::Spider {
@@ -4676,7 +4679,9 @@ impl Sim {
                     | (m.zombie_villager as u32) << 5
                     | ((m.conversion >= 0) as u32) << 6
                     | (m.saddled as u32) << 7
-                    | (m.powered as u32) << 8,
+                    | (m.powered as u32) << 8
+                    // Entity flag 5 (isInvisible)
+                    | (m.potions.invisible as u32) << 9,
                 carried: [m.carried, m.carried_meta],
                 attack_timer: m.attack_timer,
                 equipment: m.equipment,
@@ -11056,5 +11061,49 @@ mod tests {
             block::GOLD_BLOCK
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn invisible_mobs_keep_only_their_render_passes() {
+        use crate::entity::mob::Kind;
+        let (mut sim, x, y, z) = redstone_sim();
+        arena(&mut sim, x, y, z);
+        let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        let mut r = JavaRandom::new(5);
+        let at = |dx: f64| [x as f64 + dx, (y + 1) as f64, z as f64 + 4.5];
+        let sheep = sim.mobs.spawn(Kind::Sheep, at(2.5), 0.0, &mut r);
+        let cow = sim.mobs.spawn(Kind::Cow, at(5.5), 0.0, &mut r);
+        // vertices RendererLivingEntity draws for a mob
+        let draw = |v: &MobView| {
+            let mut out = Vec::new();
+            let mut tr = Vec::new();
+            let tex = |_: &str| Some(crate::render::model::Tex { rect: [0.0, 0.0, 1.0, 1.0], size: 64.0 });
+            crate::render::model::mob(&mut out, &mut tr, &tex, &|_, _, _, _, _| {}, &|_, _, _, _| {}, v, [0.0; 3], 0.0, [240, 240, 0, 0]);
+            out.len() + tr.len()
+        };
+        let views = |sim: &mut Sim| {
+            let mut ev = Vec::new();
+            sim.step(&[Command::Player(feet, [-90.0, 0.0], false)], &mut ev);
+            ev.into_iter()
+                .find_map(|e| match e {
+                    Event::Mobs(v, _) => Some(v),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let v = views(&mut sim);
+        let get = |v: &[MobView], id| v.iter().find(|m| m.id == id).unwrap().clone();
+        let (s0, c0) = (draw(&get(&v, sheep)), draw(&get(&v, cow)));
+        assert!(s0 > 0 && c0 > 0);
+        for m in sim.mobs.list.iter_mut().filter(|m| m.id == sheep || m.id == cow) {
+            m.potions.add_effect(crate::potion::Effect::new(crate::potion::INVISIBILITY, 600, 0));
+        }
+        let v = views(&mut sim);
+        let (s1, c1) = (get(&v, sheep), get(&v, cow));
+        assert!(s1.flags & 512 != 0 && c1.flags & 512 != 0, "the invisible flag reaches the client");
+        // the cow vanishes; the sheep's wool (a render pass) stays
+        assert_eq!(draw(&c1), 0);
+        let s1 = draw(&s1);
+        assert!(s1 > 0 && s1 < s0, "{s1} of {s0}");
     }
 }

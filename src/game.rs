@@ -6517,8 +6517,9 @@ impl Game {
                     );
                 }
             }
-            // Render.doRenderShadowAndFire: the shadow first
-            {
+            // Render.doRenderShadowAndFire: the shadow first (not for
+            // invisible entities)
+            if m.flags & 512 == 0 {
                 use crate::entity::mob::Kind;
                 // RendererLivingEntity's shadowSize per renderer
                 let mut size = match m.kind {

@@ -1182,6 +1182,14 @@ fn mob_at(
         &[0]
     };
     for &layer in layers {
+        // RendererLivingEntity.renderModel: an invisible mob's main model
+        // is left out (isInvisibleToPlayer is true without teams); the
+        // render passes (armour, wool, saddle, eyes, collar) and the
+        // equipped items still draw. RenderHorse puts all its layers on
+        // the main model's texture.
+        if m.flags & 512 != 0 && (layer == layers[0] || m.kind == Kind::Horse) {
+            continue;
+        }
         let name = if newer {
             match super::model2::texture(m, layer) {
                 Some(n) => n,

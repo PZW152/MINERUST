@@ -36,8 +36,9 @@ AI：
 - [ ] 遊戲規則的剩餘部分：`commandBlockOutput` 只存著（指令方塊未做）
 
 數值與外觀：
-- [ ] 藥水效果尚缺：隱形時不畫出生物、生物盔甲上的保護附魔（`applyArmorCalculations` 之後的 `getEnchantmentModifierDamage`）、
+- [ ] 藥水效果尚缺：生物盔甲上的保護附魔（`applyArmorCalculations` 之後的 `getEnchantmentModifierDamage`）、
       吸收與生命提升、凋零骷髏與洞穴蜘蛛打其他生物時的效果
+- [ ] 蜘蛛與洞穴蜘蛛的紅眼（`RenderSpider.shouldRenderPass` 的 `spider_eyes`，全亮）還沒畫
 - [ ] `getEyeHeight` 的各職業覆寫（狼 `height × 0.8` 等）
 - [ ] 生物裝備耗損到壞掉時保留數量 0 的物品堆（原版行為）
 - [ ] 實體依區塊分組（`Chunk.entityLists`），影響 `getEntitiesWithinAABB` 的順序與推擠的順序
