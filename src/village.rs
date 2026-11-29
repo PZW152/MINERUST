@@ -630,6 +630,158 @@ impl Collection {
     }
 }
 
+/// `VillageSiege`: around midnight, one night in ten, twenty zombies come
+/// to a village of at least ten doors and twenty villagers the player is
+/// in.
+#[derive(Clone, Debug)]
+pub struct Siege {
+    state: i32,
+    set_up: bool,
+    count: i32,
+    next_spawn: i32,
+    village: Option<u32>,
+    spawn: [i32; 3],
+}
+
+impl Default for Siege {
+    fn default() -> Self {
+        Siege {
+            state: -1,
+            set_up: false,
+            count: 0,
+            next_spawn: 0,
+            village: None,
+            spawn: [0; 3],
+        }
+    }
+}
+
+/// A zombie the siege sends: where, its yaw, and the home it gets
+/// (`setHomeArea(center, radius)`).
+pub struct SiegeZombie {
+    pub pos: [f64; 3],
+    pub home: [i32; 3],
+    pub radius: i32,
+}
+
+impl Siege {
+    /// `tick`. `celestial` is `getCelestialAngle(0)`; the zombie comes back
+    /// for the caller to create (`onSpawnWithEgg`, yaw from the world
+    /// random, `spawnEntityInWorld`).
+    pub fn tick(
+        &mut self,
+        w: &mut ServerWorld,
+        villages: &Collection,
+        player: [f64; 3],
+        day: bool,
+        celestial: f32,
+    ) -> Option<SiegeZombie> {
+        if day {
+            self.state = 0;
+            return None;
+        }
+        if self.state == 2 {
+            return None;
+        }
+        if self.state == 0 {
+            if celestial < 0.5 || celestial > 0.501 {
+                return None;
+            }
+            self.state = if w.rand.next_int_n(10) == 0 { 1 } else { 2 };
+            self.set_up = false;
+            if self.state == 2 {
+                return None;
+            }
+        }
+        if !self.set_up {
+            if !self.try_setup(w, villages, player) {
+                return None;
+            }
+            self.set_up = true;
+        }
+        if self.next_spawn > 0 {
+            self.next_spawn -= 1;
+            None
+        } else {
+            self.next_spawn = 2;
+            if self.count > 0 {
+                self.count -= 1;
+                self.spawn_zombie(w, villages)
+            } else {
+                self.state = 2;
+                None
+            }
+        }
+    }
+
+    /// `trySetupSiege` for the one player.
+    fn try_setup(&mut self, w: &mut ServerWorld, villages: &Collection, player: [f64; 3]) -> bool {
+        let (px, py, pz) = (player[0] as i32, player[1] as i32, player[2] as i32);
+        self.village = villages.find_nearest(px, py, pz, 1);
+        let Some(v) = self.village.and_then(|id| villages.get(id)) else { return false };
+        if !(v.doors.len() >= 10 && v.tick_counter - v.last_add_door >= 20 && v.num_villagers >= 20) {
+            return false;
+        }
+        let c = v.center;
+        let r = v.radius as f32;
+        let mut taken = false;
+        for _ in 0..10 {
+            let a = w.rand.next_float() * std::f32::consts::PI * 2.0;
+            // (int)(MathHelper.cos(f) * radius * 0.9): a float product, then a double
+            self.spawn[0] = c[0] + ((math::cos(a) * r) as f64 * 0.9) as i32;
+            self.spawn[1] = c[1];
+            let b = w.rand.next_float() * std::f32::consts::PI * 2.0;
+            self.spawn[2] = c[2] + ((math::sin(b) * r) as f64 * 0.9) as i32;
+            taken = villages
+                .villages
+                .iter()
+                .any(|o| o.id != v.id && o.is_in_range(self.spawn[0], self.spawn[1], self.spawn[2]));
+            if !taken {
+                break;
+            }
+        }
+        if taken {
+            return false;
+        }
+        let s = self.spawn;
+        if find_spawn_pos(w, v, s).is_some() {
+            self.next_spawn = 0;
+            self.count = 20;
+            return true;
+        }
+        false
+    }
+
+    fn spawn_zombie(&mut self, w: &mut ServerWorld, villages: &Collection) -> Option<SiegeZombie> {
+        let v = self.village.and_then(|id| villages.get(id))?;
+        let p = find_spawn_pos(w, v, self.spawn)?;
+        Some(SiegeZombie {
+            pos: p,
+            home: v.center,
+            radius: v.radius,
+        })
+    }
+}
+
+/// `VillageSiege.findSpawnPos`: ten tries 8 blocks around for a place in
+/// the village a monster may spawn. The original makes the vector and
+/// drops it, so it always fails and sieges never come; the position is
+/// returned unless `--vanilla-parity`.
+fn find_spawn_pos(w: &mut ServerWorld, v: &Village, s: [i32; 3]) -> Option<[f64; 3]> {
+    for _ in 0..10 {
+        let x = s[0] + w.rand.next_int_n(16) - 8;
+        let y = s[1] + w.rand.next_int_n(6) - 3;
+        let z = s[2] + w.rand.next_int_n(16) - 8;
+        if v.is_in_range(x, y, z)
+            && crate::entity::mob::can_spawn_at(w, x, y, z)
+            && crate::compat::fixed()
+        {
+            return Some([x as f64, y as f64, z as f64]);
+        }
+    }
+    None
+}
+
 /// `MathHelper.floor_double` of a position.
 pub fn block_pos(p: [f64; 3]) -> [i32; 3] {
     [

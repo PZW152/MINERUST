@@ -3596,11 +3596,44 @@ impl Sim {
                 alive: &alive,
             },
         );
-        self.world.villages = v;
         for p in spawns {
             let mut g = self.mobs.make(Kind::IronGolem, p, 0.0);
             g.set_position(p[0], p[1], p[2]);
             self.mobs.list.push(g);
+        }
+        // villageSiegeObj.tick(): getCelestialAngle(0) of the provider
+        let celestial = match self.world.dim {
+            -1 => 0.5,
+            1 => 0.0,
+            _ => celestial_angle(self.world_time, 0.0),
+        };
+        let day = self.world.skylight_subtracted < 4;
+        let feet = self.splayer.e.pos;
+        let mut siege = std::mem::take(&mut self.world.siege);
+        let z = siege.tick(&mut self.world, &v, feet, day, celestial);
+        self.world.siege = siege;
+        self.world.villages = v;
+        if let Some(z) = z {
+            // new EntityZombie, onSpawnWithEgg(null), setVillager(false),
+            // setLocationAndAngles with a random yaw, setHomeArea
+            // (onSpawnWithEgg runs with the zombie still at the origin:
+            // the tension factor there, a jockey's chicken there too)
+            let p = z.pos;
+            let mut m = self.mobs.make(Kind::Zombie, [0.0; 3], 0.0);
+            let cx = crate::entity::mob::SpawnCtx::of(&mut self.world, [0.0; 3]);
+            m.on_spawn(&mut self.world.rand, &cx);
+            m.zombie_villager = false;
+            let id = m.id;
+            self.mobs.list.push(m);
+            let mut wr = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
+            self.mobs.finish_jockey(id, &mut wr, &cx);
+            self.world.rand = wr;
+            let yaw = self.world.rand.next_float() * 360.0;
+            if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == id) {
+                m.set_location_and_angles(p, yaw, 0.0);
+                m.home = Some(z.home);
+                m.home_dist = z.radius as f32;
+            }
         }
     }
 
@@ -8313,6 +8346,71 @@ mod tests {
         let vid = sim.mobs.list.iter().find(|m| m.id == a).unwrap().village.unwrap();
         assert_eq!(sim.world.villages.get(vid).unwrap().reputation_of("Player"), -1);
         assert!(targeted, "the golem defends the village");
+    }
+
+    /// `VillageSiege`: at midnight, one night in ten, twenty zombies come
+    /// to a village of ten doors and twenty villagers the player is in,
+    /// with the village as their home. (`--vanilla-parity` keeps the
+    /// original, where `findSpawnPos` never returns its position.)
+    #[test]
+    fn zombie_siege_at_midnight() {
+        use crate::entity::mob::Kind;
+        let (mut sim, x, y, z) = redstone_sim();
+        sim.play.mode = GameMode::Survival;
+        for dx in -30..36 {
+            for dz in -30..36 {
+                sim.world.set_block(x + dx, y, z + dz, block::STONE, 0, 3);
+                for dy in 1..6 {
+                    sim.world.set_block(x + dx, y + dy, z + dz, block::AIR, 0, 3);
+                }
+            }
+        }
+        for dz in 0..12 {
+            for dx in 7..14 {
+                sim.world.set_block(x + dx, y + 3, z + dz, block::STONE, 0, 3);
+            }
+        }
+        for dz in 0..10 {
+            sim.world.set_block(x + 6, y + 1, z + dz, block::WOODEN_DOOR, 0, 2);
+            sim.world.set_block(x + 6, y + 2, z + dz, block::WOODEN_DOOR, 8, 2);
+        }
+        let feet = [x as f64 + 3.5, (y + 1) as f64, z as f64 + 5.5];
+        let mut r = JavaRandom::new(5);
+        for k in 0..20 {
+            let p = [x as f64 + 8.5 + (k % 5) as f64, (y + 1) as f64, z as f64 + 1.5 + (k / 5) as f64 * 2.0];
+            sim.mobs.spawn(Kind::Villager, p, 0.0, &mut r);
+        }
+        let go = |sim: &mut Sim, n: usize| {
+            for _ in 0..n {
+                sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut Vec::new());
+            }
+        };
+        go(&mut sim, 60);
+        // no natural monsters to kill the villagers (the siege ignores it)
+        crate::gamerules::set("doMobSpawning", "false");
+        let mut came = 0;
+        for _ in 0..300 {
+            sim.world_time = 6000;
+            go(&mut sim, 2);
+            sim.world_time = 18000;
+            go(&mut sim, 70);
+            came = sim
+                .mobs
+                .list
+                .iter()
+                .filter(|m| m.kind == Kind::Zombie && m.home.is_some() && m.home_dist >= 32.0)
+                .count();
+            if came > 0 {
+                break;
+            }
+        }
+        let v = sim.world.villages.villages.iter().find(|v| v.doors.len() == 10).expect("the village");
+        assert!(v.num_villagers >= 20, "{} villagers", v.num_villagers);
+        // twenty tries, three ticks apart; a try with no spot still counts
+        assert!((10..=20).contains(&came), "{came} zombies came");
+        let zm = sim.mobs.list.iter().find(|m| m.kind == Kind::Zombie && m.home.is_some()).unwrap();
+        assert_eq!(zm.home, Some(v.center));
+        assert!(v.is_in_range(zm.pos[0] as i32, zm.pos[1] as i32, zm.pos[2] as i32));
     }
 
     /// `EntityZombie.attackEntityFrom` on Hard: a zombie whose

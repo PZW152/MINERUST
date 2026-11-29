@@ -2309,6 +2309,16 @@ impl Mob {
         best
     }
 
+    /// `Entity.setLocationAndAngles`
+    pub fn set_location_and_angles(&mut self, p: [f64; 3], yaw: f32, pitch: f32) {
+        self.prev_pos = p;
+        self.yaw = yaw;
+        self.prev_yaw = yaw;
+        self.pitch = pitch;
+        self.prev_pitch = pitch;
+        self.set_position(p[0], p[1], p[2]);
+    }
+
     /// `EntityCreature.isWithinHomeDistance`
     pub fn within_home(&self, x: i32, y: i32, z: i32) -> bool {
         match self.home {

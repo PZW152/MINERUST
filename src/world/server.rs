@@ -558,6 +558,8 @@ pub struct ServerWorld {
     pending_structure_chunks: Vec<(i32, i32)>,
     /// `World.villageCollectionObj`
     pub villages: crate::village::Collection,
+    /// `World.villageSiegeObj`
+    pub siege: crate::village::Siege,
     /// `mapFeaturesEnabled`
     pub map_features: bool,
     /// `World.isRaining`
@@ -660,6 +662,7 @@ impl ServerWorld {
             structures,
             pending_structure_chunks: Vec::new(),
             villages: Default::default(),
+            siege: Default::default(),
             map_features: true,
             raining: false,
             thundering: false,
