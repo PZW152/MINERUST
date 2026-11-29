@@ -4,13 +4,14 @@ use super::mesher::Vertex;
 use super::model::Tex;
 use super::{mul, rot_y, transform, translate, Mat4};
 
-pub const TEXTURES: [&str; 6] = [
+pub const TEXTURES: [&str; 7] = [
     "../painting/paintings_kristoffer_zetterstrand",
     "lead_knot",
     "beacon_beam",
     "creeper/creeper_armor",
     "wither/wither",
     "wither/wither_invulnerable",
+    "spider_eyes",
 ];
 
 /// The world-space normal `n` under the rotation of `m`, lit as

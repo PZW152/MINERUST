@@ -1375,6 +1375,23 @@ fn mob_at(
             super::entities::push_additive(&glow);
         }
     }
+    // RenderSpider.shouldRenderPass: the eyes on the same model, added
+    // (GL_ONE, GL_ONE) at full brightness (lightmap 61680)
+    if matches!(m.kind, Kind::Spider | Kind::CaveSpider) {
+        if let Some(t) = tex("spider_eyes") {
+            let mut glow = Vec::new();
+            let mut d = Draw {
+                out: &mut glow,
+                tex: t,
+                light: [240, 240, 0, 0],
+                tint: [1.0; 4],
+            };
+            for p in parts(m, &a, age, 0, partial) {
+                render(&mut d, &mat, &p);
+            }
+            super::entities::push_additive(&glow);
+        }
+    }
     // RenderBiped: the armour passes (shouldRenderPass, armorItemInSlot(3 -
     // pass)) on ModelZombie / ModelSkeleton(1.0 or 0.5, true), then
     // renderEquippedItems' held item from the right arm
