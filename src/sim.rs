@@ -451,6 +451,9 @@ pub struct MobView {
     pub head_course: [f32; 2],
     /// `S1BPacketEntityAttach(1, ...)`: whom the lead goes to.
     pub leash: Option<LeashView>,
+    /// `EntityIronGolem.holdRoseTick` as the client counts it (filled in
+    /// by the client from status 11; 0 from the server).
+    pub hold_rose: i32,
 }
 
 /// The holder of a lead as the client draws it.
@@ -4674,6 +4677,7 @@ impl Sim {
                 begging: m.begging,
                 head_course: [0.0; 2],
                 wither_heads: [m.wither.prev_heads, m.wither.heads],
+                hold_rose: 0,
                 leash: m.leash.map(|l| match l {
                     crate::entity::mob::Leash::Player => LeashView::Player,
                     crate::entity::mob::Leash::Knot(b) => LeashView::Knot([

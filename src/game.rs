@@ -2064,6 +2064,9 @@ impl Game {
                     for (id, st) in list {
                         if st == 11 {
                             self.golem_roses.insert(id, 400);
+                            if let Some(v) = self.mobs.iter_mut().find(|v| v.id == id) {
+                                v.hold_rose = 400;
+                            }
                             continue;
                         }
                         let kind = match st {
@@ -4554,6 +4557,14 @@ impl Game {
             // client tick at a time, keeping `prev + (cur - prev) * partial`
             // on the client's clock.
             self.mob_net.insert(v.id, MobAnim::of(&v));
+            v.hold_rose = self.golem_roses.get(&v.id).copied().unwrap_or(0);
+            // MINERUST_GOLEM_ROSE=n: every golem holds the rose at tick n
+            // (screenshots)
+            if v.kind == crate::entity::mob::Kind::IronGolem {
+                if let Some(n) = std::env::var("MINERUST_GOLEM_ROSE").ok().and_then(|s| s.parse().ok()) {
+                    v.hold_rose = n;
+                }
+            }
             if let Some(o) = &old_v {
                 if v.kind != crate::entity::mob::Kind::EnderDragon {
                     MobAnim::keep(&mut v, o);

@@ -585,7 +585,52 @@ pub fn block_model(
     m: &Mat4,
     light: [u8; 4],
 ) {
+    if block::info(id).shape == Shape::Cross {
+        crossed_as_item(out, atlas, id, meta, m, light);
+        return;
+    }
     block_cube(out, atlas, id, meta as i32, m, light, 1.0);
+}
+
+/// `renderBlockAsItem` of a render type 1 block (flowers, saplings):
+/// `drawCrossedSquares` at (-0.5, -0.5, -0.5), one normal (0, -1, 0) for
+/// all of it under the world's `enableStandardItemLighting`; entities draw
+/// with culling off, so both sides show.
+fn crossed_as_item(out: &mut Vec<Vertex>, atlas: &Atlas, id: u8, meta: u8, m: &Mat4, light: [u8; 4]) {
+    let Some(t) = atlas.tile(id, meta, 0) else { return };
+    const L0: [f32; 3] = [0.16169041, 0.80845207, -0.56591643];
+    const L1: [f32; 3] = [-0.16169041, 0.80845207, 0.56591643];
+    let n = transform(m, [0.0, -1.0, 0.0, 0.0]);
+    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+    let n = [n[0] / len, n[1] / len, n[2] / len];
+    let d = |l: [f32; 3]| (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]).max(0.0);
+    let shade = (0.4 + 0.6 * (d(L0) + d(L1))).min(1.0);
+    let c = (shade * 255.0) as u8;
+    let (a, b) = (0.5 - 0.45, 0.5 + 0.45);
+    let (x0, x1, z0, z1, y0, y1) = (a - 0.5, b - 0.5, a - 0.5, b - 0.5, -0.5f32, 0.5f32);
+    let (u0, v0, u1, v1) = (t[0], t[1], t[2], t[3]);
+    let quads: [[([f32; 3], [f32; 2]); 4]; 4] = [
+        [([x0, y1, z0], [u0, v0]), ([x0, y0, z0], [u0, v1]), ([x1, y0, z1], [u1, v1]), ([x1, y1, z1], [u1, v0])],
+        [([x1, y1, z1], [u0, v0]), ([x1, y0, z1], [u0, v1]), ([x0, y0, z0], [u1, v1]), ([x0, y1, z0], [u1, v0])],
+        [([x0, y1, z1], [u0, v0]), ([x0, y0, z1], [u0, v1]), ([x1, y0, z0], [u1, v1]), ([x1, y1, z0], [u1, v0])],
+        [([x1, y1, z0], [u0, v0]), ([x1, y0, z0], [u0, v1]), ([x0, y0, z1], [u1, v1]), ([x0, y1, z1], [u1, v0])],
+    ];
+    for q in quads {
+        let vs: Vec<Vertex> = q
+            .iter()
+            .map(|(p, uv)| {
+                let o = transform(m, [p[0], p[1], p[2], 1.0]);
+                Vertex {
+                    pos: [o[0], o[1], o[2]],
+                    uv: *uv,
+                    color: [c, c, c, 255],
+                    light,
+                }
+            })
+            .collect();
+        out.extend_from_slice(&vs);
+        out.extend_from_slice(&[vs[3], vs[2], vs[1], vs[0]]);
+    }
 }
 
 /// `RenderBlocks.renderBlockAsItem(block, meta, brightness)`: a unit block

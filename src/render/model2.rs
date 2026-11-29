@@ -386,8 +386,24 @@ fn tri(x: f32, p: f32) -> f32 {
     ((x % p - p * 0.5).abs() - p * 0.25) / (p * 0.25)
 }
 
+/// `ModelIronGolem.setLivingAnimations`: the arms' pitch (right, left) when
+/// striking, holding the rose, or walking.
+pub(crate) fn golem_arms(a: &Anim, attack: f32, rose: i32) -> (f32, f32) {
+    if attack > 0.0 {
+        let t = -2.0 + 1.5 * tri(attack, 10.0);
+        (t, t)
+    } else if rose > 0 {
+        (-0.8 + 0.025 * tri(rose as f32, 70.0), 0.0)
+    } else {
+        (
+            (-0.2 + 1.5 * tri(a.swing, 13.0)) * a.amount,
+            (-0.2 - 1.5 * tri(a.swing, 13.0)) * a.amount,
+        )
+    }
+}
+
 /// `ModelIronGolem`
-pub(super) fn iron_golem(a: &Anim, attack: f32) -> Vec<Part> {
+pub(super) fn iron_golem(a: &Anim, attack: f32, rose: i32) -> Vec<Part> {
     let head = Part::new([0.0, -7.0, -2.0])
         .bx(0.0, 0.0, [-4.0, -12.0, -5.5], [8.0, 10.0, 8.0], 0.0)
         .bx(24.0, 0.0, [-1.0, -5.0, -7.5], [2.0, 4.0, 2.0], 0.0)
@@ -395,15 +411,7 @@ pub(super) fn iron_golem(a: &Anim, attack: f32) -> Vec<Part> {
     let body = Part::new([0.0, -7.0, 0.0])
         .bx(0.0, 40.0, [-9.0, -2.0, -6.0], [18.0, 12.0, 11.0], 0.0)
         .bx(0.0, 70.0, [-4.5, 10.0, -3.0], [9.0, 5.0, 6.0], 0.5);
-    let (rax, lax) = if attack > 0.0 {
-        let t = -2.0 + 1.5 * tri(attack, 10.0);
-        (t, t)
-    } else {
-        (
-            (-0.2 + 1.5 * tri(a.swing, 13.0)) * a.amount,
-            (-0.2 - 1.5 * tri(a.swing, 13.0)) * a.amount,
-        )
-    };
+    let (rax, lax) = golem_arms(a, attack, rose);
     let ra = Part::new([0.0, -7.0, 0.0])
         .bx(60.0, 21.0, [-13.0, -2.5, -3.0], [4.0, 30.0, 6.0], 0.0)
         .r(rax, 0.0, 0.0);
@@ -461,7 +469,7 @@ pub(super) fn parts(m: &MobView, a: &Anim, layer: u8, partial: f32) -> Vec<Part>
             } else {
                 0.0
             };
-            iron_golem(a, t)
+            iron_golem(a, t, m.hold_rose)
         }
         _ => Vec::new(),
     }

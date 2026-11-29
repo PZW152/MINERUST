@@ -1379,6 +1379,16 @@ pub fn mob(
             out.extend_from_slice(&[f[3], f[2], f[1], f[0]]);
         }
     }
+    // RenderIronGolem.renderEquippedItems: the rose in the right hand
+    if m.kind == Kind::IronGolem && m.hold_rose != 0 {
+        let attack = if m.attack_timer > 0 { m.attack_timer as f32 - partial } else { 0.0 };
+        let rax = super::model2::golem_arms(&a, attack, m.hold_rose).0;
+        let mut b = mul(&mat, &super::rot_x(5.0 + 180.0 * rax / std::f32::consts::PI));
+        b = mul(&b, &translate(-0.6875, 1.25, -0.9375));
+        b = mul(&b, &super::rot_x(90.0));
+        b = mul(&b, &super::entities::scale(0.8, -0.8, 0.8));
+        block(out, crate::block::RED_FLOWER, 0, &b, light);
+    }
     // RenderEnderman.renderEquippedItems: the carried block
     if m.kind == Kind::Enderman && m.carried[0] != 0 {
         let mut b = mul(&mat, &translate(0.0, 0.6875, -0.75));
