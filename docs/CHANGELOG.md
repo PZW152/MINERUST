@@ -9,7 +9,8 @@
 
 ## 2026-11-29
 
-- Spiders and cave spiders have their glowing red eyes (RenderSpider.shouldRenderPass: spider_eyes added at full brightness), also on an invisible spider
+- Silverfish hurt by magic (a splash of harming, poison, an instant-damage effect) call the others out of their stone, as vanilla's DamageSource.magic check does
+- `7b43d9c` - Spiders and cave spiders have their glowing red eyes (RenderSpider.shouldRenderPass: spider_eyes added at full brightness), also on an invisible spider
 - `6faa97c` - Invisible mobs (the invisibility potion, Entity flag 5) leave out their main model and shadow; render passes and held things still show: a sheep's wool, a pig's saddle, armour, a charged creeper's swirl, an enderman's eyes and carried block (RendererLivingEntity.renderModel, Render.doRenderShadowAndFire). `--summon <Mob>:invisible` for screenshots
 - `58f8187` - Sign text takes every formatting code: bold (drawn twice a pixel apart), italic (slanted), underline, strikethrough and the scrambled §k, cleared by a colour code or §r (FontRenderer.renderStringAtPos)
 - `2c0c305` - The horse inventory shows the horse, turned towards the mouse (GuiScreenHorseInventory with GuiInventory.func_147046_a at scale 17); `--open horse` opens it for screenshots

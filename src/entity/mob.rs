@@ -556,6 +556,8 @@ pub struct Mob {
     /// `EntityArrow`), set by the caller before `hurt`, and whether the
     /// killing one did.
     pub by_arrow: bool,
+    /// the next `attackEntityFrom` is `DamageSource.magic` (or indirect magic)
+    hurt_magic: bool,
     killed_by_arrow: bool,
     // per-kind state
     /// Sheep fleece colour / villager profession / skeleton type.
@@ -980,6 +982,7 @@ impl Mob {
             vil_notes: Vec::new(),
             killer: None,
             by_arrow: false,
+            hurt_magic: false,
             killed_by_arrow: false,
             variant: 0,
             sheared: false,
@@ -2402,7 +2405,7 @@ impl Mob {
             let heals = (e.id == HEAL && !undead) || (e.id == HARM && undead);
             if hurts {
                 let n = (k * (6 << e.amplifier) as f64 + 0.5) as i32;
-                self.damage(n as f32, from);
+                self.magic(n as f32, from);
             } else if heals {
                 let n = (k * (4 << e.amplifier) as f64 + 0.5) as i32;
                 if self.health > 0.0 {
@@ -2425,7 +2428,7 @@ impl Mob {
             // DamageSource.magic / wither: past the armour
             POISON => {
                 if self.health > 1.0 {
-                    self.damage(1.0, None);
+                    self.magic(1.0, None);
                 }
             }
             WITHER => {
@@ -2433,7 +2436,7 @@ impl Mob {
             }
             HEAL | HARM => {
                 if (id == HARM) != undead {
-                    self.damage((6 << amp) as f32, None);
+                    self.magic((6 << amp) as f32, None);
                 } else if self.health > 0.0 {
                     self.health = (self.health + (4 << amp).max(0) as f32).min(self.max_health());
                 }
@@ -2525,6 +2528,13 @@ impl Mob {
         self.hurt_by(amount, from, false, false)
     }
 
+    /// `attackEntityFrom(DamageSource.magic, amount)` (or the indirect
+    /// magic of a thrown potion): past the armour.
+    pub fn magic(&mut self, amount: f32, from: Option<[f64; 3]>) -> bool {
+        self.hurt_magic = true;
+        self.hurt_by(amount, from, false, false)
+    }
+
     /// `attackEntityFrom(DamageSource.drown, amount)`: the one source that
     /// skips `setBeenAttacked`.
     pub fn drown(&mut self, amount: f32) -> bool {
@@ -2546,13 +2556,14 @@ impl Mob {
     ) -> bool {
         let src = self.hurt_src.take();
         let arrow = std::mem::take(&mut self.by_arrow);
+        let magic = std::mem::take(&mut self.hurt_magic);
         // EntityWolf.attackEntityFrom: another mob's damage is (d + 1) / 2
         if self.kind == Kind::Wolf && matches!(src, Some(ai::Target::Mob(_))) {
             amount = (amount + 1.0) / 2.0;
         }
         // EntitySilverfish.attackEntityFrom: an entity's damage (or magic)
         // wakes the silverfish around, 20 ticks on
-        if self.kind == Kind::Silverfish && self.ally_cooldown <= 0 && src.is_some() {
+        if self.kind == Kind::Silverfish && self.ally_cooldown <= 0 && (src.is_some() || magic) {
             self.ally_cooldown = 20;
         }
         if self.health <= 0.0 {
@@ -7112,5 +7123,26 @@ fn wolf_shake(m: &mut Mob, w: &ServerWorld, out: &mut Outcome) {
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod silverfish_tests {
+    use super::*;
+
+    /// `EntitySilverfish.attackEntityFrom`: an entity's damage or
+    /// `DamageSource.magic` calls the others out; fire does not.
+    #[test]
+    fn magic_wakes_the_silverfish_around() {
+        let harm = crate::potion::Effect::new(crate::potion::HARM, 1, 0);
+        let mut m = Mob::new(1, Kind::Silverfish, [0.0, 64.0, 0.0], 0.0, 1);
+        m.splash(&[harm], 1.0, None);
+        assert_eq!(m.ally_cooldown, 20, "a splash of harming");
+        let mut m = Mob::new(2, Kind::Silverfish, [0.0, 64.0, 0.0], 0.0, 2);
+        m.perform_effect(crate::potion::POISON, 0);
+        assert_eq!(m.ally_cooldown, 20, "poison");
+        let mut m = Mob::new(3, Kind::Silverfish, [0.0, 64.0, 0.0], 0.0, 3);
+        m.damage(1.0, None);
+        assert_eq!(m.ally_cooldown, 0, "a source without an entity");
     }
 }

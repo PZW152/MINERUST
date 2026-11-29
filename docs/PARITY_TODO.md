@@ -24,7 +24,6 @@ AI：
 - [ ] 村莊的剩餘部分：村民的 `villageObj` 指向已消失的村莊時，原版仍保留舊物件到下次尋找（這裡當成沒有村莊）；被打時的聲望與憤怒粒子晚一個 tick（`setRevengeTarget` 的通知在下一個生物 tick 處理）；`EntityAIFollowGolem` 讓鐵魔像停下與丟花、`EntityAIVillagerMate` 讓對方的年齡變 6000，這兩件事在所有生物動完後才套用
 - [ ] 豹貓 `OcelotSit` 對床與「箱子有人在用」的判斷
 - [ ] 終界使者、烈焰使者、惡魂、蝙蝠、魷魚的 `updateEntityActionState`（`extra.rs`、`nether.rs`）逐行對照原始碼
-- [ ] 蠹魚被魔法傷害（藥水）時也會召喚同伴（`DamageSource.magic`），目前只認有來源實體的傷害
 
 生成與狀態：
 - [ ] 火焰彈的飛行與碰撞（`EntityFireball.onUpdate`）是分段步進的射線，不是原版的 `rayTraceBlocks` 加實體 AABB；只有被玩家打回的火焰彈記得射手是玩家
