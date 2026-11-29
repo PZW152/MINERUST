@@ -41,6 +41,7 @@ pub fn text(
     let mut px = x;
     let base = color;
     let mut color = color;
+    let white = atlas.named("white");
     let quad = |out: &mut Vec<Vertex>, color: [u8; 4], corners: [([f32; 2], [f32; 2]); 4]| {
         for (p, uv) in corners {
             let o = transform(m, [p[0], p[1], 0.0, 1.0]);
@@ -52,28 +53,15 @@ pub fn text(
             });
         }
     };
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        if c == '\u{a7}' {
-            // renderStringAtPos: a colour code sets the colour (keeping the
-            // alpha), r resets it; the style codes draw as nothing here
-            if let Some(n) = chars.next() {
-                let k = "0123456789abcdefklmnor".find(n.to_ascii_lowercase());
-                match k {
-                    Some(k) if k < 16 => {
-                        let v = crate::gui::color_code(k);
-                        color = [(v >> 16) as u8, (v >> 8) as u8, v as u8, base[3]];
-                    }
-                    Some(21) => color = base,
-                    _ => {}
-                }
-            }
-            continue;
-        }
-        if c == ' ' {
-            px += 4.0;
-            continue;
-        }
+    // a plain bar (the texture is off for underline and strikethrough)
+    let bar = |out: &mut Vec<Vertex>, color: [u8; 4], x0: f32, y0: f32, x1: f32, y1: f32| {
+        let uv = [(white[0] + white[2]) / 2.0, (white[1] + white[3]) / 2.0];
+        quad(out, color, [([x0, y0], uv), ([x0, y1], uv), ([x1, y1], uv), ([x1, y0], uv)]);
+    };
+    // renderCharAtPos: one glyph at `px` (italic leans the top right);
+    // returns its advance
+    let glyph = |out: &mut Vec<Vertex>, c: char, px: f32, italic: bool, color: [u8; 4]| -> f32 {
+        let k = if italic { 1.0 } else { 0.0 };
         match crate::gui::ascii_index(c) {
             Some(i) if !uni && c != '\u{0}' => {
                 let cw = atlas.char_width[i] as f32;
@@ -85,13 +73,13 @@ pub fn text(
                     out,
                     color,
                     [
-                        ([px, y], t(tx, ty)),
-                        ([px, y + 7.99], t(tx, ty + 7.99)),
-                        ([px + w - 1.0, y + 7.99], t(tx + w - 1.0, ty + 7.99)),
-                        ([px + w - 1.0, y], t(tx + w - 1.0, ty)),
+                        ([px + k, y], t(tx, ty)),
+                        ([px - k, y + 7.99], t(tx, ty + 7.99)),
+                        ([px + w - 1.0 - k, y + 7.99], t(tx + w - 1.0, ty + 7.99)),
+                        ([px + w - 1.0 + k, y], t(tx + w - 1.0, ty)),
                     ],
                 );
-                px += cw;
+                cw
             }
             _ => {
                 // renderUnicodeChar
@@ -99,7 +87,7 @@ pub fn text(
                     let mut g = atlas.glyphs.lock().unwrap();
                     let w = g.sizes.get(c as usize).copied().unwrap_or(0);
                     if w == 0 {
-                        continue;
+                        return 0.0;
                     }
                     (w, g.cell(c as u32))
                 };
@@ -113,17 +101,93 @@ pub fn text(
                         out,
                         color,
                         [
-                            ([px, y], t(u, cv)),
-                            ([px, y + 7.99], t(u, cv + 15.98)),
-                            ([px + d / 2.0, y + 7.99], t(u + d, cv + 15.98)),
-                            ([px + d / 2.0, y], t(u + d, cv)),
+                            ([px + k, y], t(u, cv)),
+                            ([px - k, y + 7.99], t(u, cv + 15.98)),
+                            ([px + d / 2.0 - k, y + 7.99], t(u + d, cv + 15.98)),
+                            ([px + d / 2.0 + k, y], t(u + d, cv)),
                         ],
                     );
                 }
-                px += (b - a) / 2.0 + 1.0;
+                (b - a) / 2.0 + 1.0
             }
         }
+    };
+    let (mut bold, mut italic, mut under, mut strike, mut random) = (false, false, false, false, false);
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{a7}' {
+            // renderStringAtPos: a colour code sets the colour (keeping the
+            // alpha) and clears the styles; k to o set a style, r resets
+            if let Some(n) = chars.next() {
+                let k = "0123456789abcdefklmnor".find(n.to_ascii_lowercase());
+                match k {
+                    Some(k) if k < 16 => {
+                        let v = crate::gui::color_code(k);
+                        color = [(v >> 16) as u8, (v >> 8) as u8, v as u8, base[3]];
+                        (bold, italic, under, strike, random) = (false, false, false, false, false);
+                    }
+                    Some(16) => random = true,
+                    Some(17) => bold = true,
+                    Some(18) => strike = true,
+                    Some(19) => under = true,
+                    Some(20) => italic = true,
+                    Some(21) => {
+                        color = base;
+                        (bold, italic, under, strike, random) = (false, false, false, false, false);
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        let mut c = c;
+        // the random style: another character of the same width
+        if random && !uni {
+            if let Some(i) = crate::gui::ascii_index(c) {
+                let w = atlas.char_width[i];
+                let n = atlas.char_width.len();
+                loop {
+                    let j = obfuscated_draw(n);
+                    let r = crate::gui::ASCII_CHARS.chars().nth(j).unwrap_or('\u{0}');
+                    if atlas.char_width[j] == w && r != '\u{0}' {
+                        c = r;
+                        break;
+                    }
+                }
+            }
+        }
+        let mut w = if c == ' ' { 4.0 } else { glyph(out, c, px, italic, color) };
+        if bold && c != ' ' {
+            let step = if uni { 0.5 } else { 1.0 };
+            glyph(out, c, px + step, italic, color);
+            w += 1.0;
+        }
+        let fh = crate::gui::FONT_HEIGHT;
+        if strike {
+            let yy = y + (fh / 2.0).floor();
+            bar(out, color, px, yy - 1.0, px + w, yy);
+        }
+        if under {
+            bar(out, color, px - 1.0, y + fh - 1.0, px + w, y + fh);
+        }
+        px += (w as i32) as f32;
     }
+}
+
+/// `FontRenderer.fontRandom` for the random (`\u{a7}k`) style.
+fn obfuscated_draw(n: usize) -> usize {
+    use std::cell::Cell;
+    thread_local! {
+        static R: Cell<u64> = const { Cell::new(0x2545F4914F6CDD1D) };
+    }
+    R.with(|r| {
+        let mut x = r.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        r.set(x);
+        (x % n as u64) as usize
+    })
 }
 
 /// `FontRenderer.getStringWidth`

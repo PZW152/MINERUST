@@ -9,7 +9,8 @@
 
 ## 2026-11-29
 
-- The horse inventory shows the horse, turned towards the mouse (GuiScreenHorseInventory with GuiInventory.func_147046_a at scale 17); `--open horse` opens it for screenshots
+- Sign text takes every formatting code: bold (drawn twice a pixel apart), italic (slanted), underline, strikethrough and the scrambled §k, cleared by a colour code or §r (FontRenderer.renderStringAtPos)
+- `2c0c305` - The horse inventory shows the horse, turned towards the mouse (GuiScreenHorseInventory with GuiInventory.func_147046_a at scale 17); `--open horse` opens it for screenshots
 - `e4eb6aa` - New achievements are announced in chat ("Player has just earned the achievement [...]", green, purple for the special ones); /achievement give (the missing parents first, or *); Sniper Duel, Return to Sender, Adventuring Time (the biome set kept as the stat file's progress) and Diamonds to you! (a mob picks up a diamond the player threw; items keep their Thrower). Ghast fireballs can be punched back (EntityFireball.attackEntityFrom: along the player's look, the player becomes the shooter), and kill the ghast they hit
 - `b227457` - Jockeys sit: a skeleton on a spider or a zombie on a chicken takes ModelBiped's riding pose, and its body turns with the mount with the head at most 85 degrees off (RendererLivingEntity.doRender)
 - `1f4b938` - Commands /summon (with JsonToNBT data tags and Riding, onSpawnWithEgg without a tag), /enchant, /playsound, /testfor, /testforblock and /tell (msg, w), in help and Tab completion
