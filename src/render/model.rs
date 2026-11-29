@@ -1141,7 +1141,8 @@ fn mob_at(
         head_yaw: head - body,
         head_pitch: pitch,
         attack: m.prev_swing + (m.swing - m.prev_swing) * partial,
-        wing: (sin(wing) + 1.0) * 1.0,
+        // RenderChicken.handleRotationFloat: (sin(wing) + 1) * destPos
+        wing: (sin(wing) + 1.0) * (m.wing_dest[0] + (m.wing_dest[1] - m.wing_dest[0]) * partial),
         sheep_head_y: shy,
         sheep_head_rot: shr.or(if m.kind == Kind::Sheep {
             Some(pitch / (180.0 / PI))

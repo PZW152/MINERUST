@@ -35,6 +35,7 @@
 | BUG-ID | CLASS | 原版行為 | 本專案結果 | 測試 / 依據 | STATUS | 檔案 |
 |---|---|---|---|---|---|---|
 | MC-10176 | R | 大橡樹、黑橡樹、叢林巨樹的樹枝原木無條件放置，可取代基岩等任何方塊 | 只放進樹木可生長的方塊 | 相容模式下與原版逐方塊一致；預設模式加了檢查 | FIXED | `world/features/bigtrees.rs`, `misc.rs` |
+| 掉落物在樓梯上彈跳 | R | 樓梯的方塊邊界在 `addCollisionBoxesToList` 之後設回整格，`isBlockFullCube` 當成完整方塊；物品停在低階時 `pushOutOfBlocks` 一直把它往上推，落回再推，永遠彈跳 | 由多個碰撞箱組成、且實體沒碰到任何一個的方塊不推 | 玩家回報（2026-11-30）；`sim::tests::items_rest_on_the_low_step_of_stairs` | FIXED | `entity/base.rs` |
 | MC-29490 | R | 1.7 光照黑斑：在高度圖下方新建的區段天空光全為 0 | 新區段的露天欄位直接給 15 | 這正是比對時在叢林樹冠下觀察到的現象 | FIXED | `world/server.rs` |
 | MC-11571、MC-911 等光照黑斑 | R | 生成時樹木與裝飾寫進邊緣、17 格內有區塊未載入時 `updateLightByType` 直接放棄，留下露天的暗斑與黑色洞口；之後高度圖改變（樹冠燒掉、砍樹、爆炸）時 `updateSkylightNeighborHeight` 只修新舊高度之間，周圍差 1–3 級 | 區塊與八鄰居都載入、且不會再被裝飾寫入時，以 `computeLightValue` 的規則從頭重算整塊天空光與方塊光；高度圖改變的區塊 10 tick 後再重算一次（`world/relight.rs`） | 使用者 2026-11-19 截圖；種子 -2050906875735508110 在截圖位置生成後 881 格天空光與從頭計算不符，燒掉樹冠後 25 格；修正後都是 0（`burnt_canopy_light`） | FIXED | `world/relight.rs`, `world/server.rs`, `sim.rs` |
 | （報告外）殭屍圍城 | R | `VillageSiege.findSpawnPos` 建立了座標卻不回傳，永遠是 null，所以 1.7.10 的殭屍圍城從不發生（亂數照樣消耗） | 回傳找到的座標，圍城照原版其餘規則發生 | `sim::tests::zombie_siege_at_midnight` | FIXED | `village.rs` |

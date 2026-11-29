@@ -7933,6 +7933,7 @@ struct MobAnim {
     swing: f32,
     fuse: i32,
     wing: f32,
+    wing_dest: f32,
     squish: f32,
     sq: [f32; 4],
     eat_timer: i32,
@@ -7945,6 +7946,7 @@ impl MobAnim {
             swing: v.swing,
             fuse: v.fuse,
             wing: v.wing,
+            wing_dest: v.wing_dest[1],
             squish: v.squish[1],
             sq: v.sq[1],
             eat_timer: v.eat_timer,
@@ -7960,6 +7962,7 @@ impl MobAnim {
         v.prev_fuse = o.prev_fuse;
         v.wing = o.wing;
         v.prev_wing = o.prev_wing;
+        v.wing_dest = o.wing_dest;
         v.squish = o.squish;
         v.sq = o.sq;
         v.eat_timer = o.eat_timer;
@@ -7979,6 +7982,7 @@ impl MobAnim {
         m.fuse = self.fuse;
         m.prev_wing = m.wing;
         m.wing = self.wing;
+        m.wing_dest = [m.wing_dest[1], self.wing_dest];
         m.squish = [m.squish[1], self.squish];
         m.sq = [m.sq[1], self.sq];
         m.eat_timer = self.eat_timer;

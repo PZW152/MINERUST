@@ -572,7 +572,9 @@ pub struct Mob {
     /// Chicken wing flap (`field_70886_e` etc.) and egg timer.
     pub wing: f32,
     pub prev_wing: f32,
-    wing_dest: f32,
+    pub wing_dest: f32,
+    /// `EntityChicken.field_70884_g` (prevDestPos)
+    pub prev_wing_dest: f32,
     wing_speed: f32,
     egg_timer: i32,
     /// Sheep `sheepTimer` (head down while eating).
@@ -1022,6 +1024,7 @@ impl Mob {
             wing: 0.0,
             prev_wing: 0.0,
             wing_dest: 0.0,
+            prev_wing_dest: 0.0,
             wing_speed: 1.0,
             egg_timer: 0,
             eat_timer: 0,
@@ -5641,6 +5644,7 @@ fn tick_mob(
     }
     // chickens
     if m.kind == Kind::Chicken {
+        m.prev_wing_dest = m.wing_dest;
         m.wing_dest += if m.on_ground { -1.0 } else { 4.0 } * 0.3;
         m.wing_dest = m.wing_dest.clamp(0.0, 1.0);
         if !m.on_ground && m.wing_speed < 1.0 {

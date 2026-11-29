@@ -490,8 +490,13 @@ impl Ent {
         );
         let (fx, fy, fz) = (x - bx as f64, y - by as f64, z - bz as f64);
         if super::player::colliding_boxes_except(w, &self.bb, self.solid_id).is_empty()
-            && !full_cube(w, bx, by, bz)
+            && (!full_cube(w, bx, by, bz) || crate::compat::fixed() && several_boxes(w, bx, by, bz))
         {
+            // Fixed: a stair's block bounds are left at the whole cube
+            // after addCollisionBoxesToList, so isBlockFullCube calls it
+            // full and an item resting on the low step is pushed up again
+            // and again (it bounces for ever). A block made of several
+            // boxes the entity does not touch is not in the way.
             return false;
         }
         let xn = !full_cube(w, bx - 1, by, bz);
@@ -933,6 +938,14 @@ pub fn landing(w: &dyn BlockView, pos: [f64; 3], y_offset: f32, fall: f32, fx: &
         fx.push(Fx::Dust(x, y, z, math::ceiling_float_int(fall - 3.0)));
     }
     fx.push(Fx::Landed(x, y, z, b, fall));
+}
+
+/// Whether the block's collision is several boxes (stairs).
+fn several_boxes(w: &dyn BlockView, x: i32, y: i32, z: i32) -> bool {
+    let get = |x: i32, y: i32, z: i32| (w.peek_block(x, y, z), w.peek_meta(x, y, z));
+    let mut boxes = Vec::new();
+    crate::shapes::collision(&get, w.peek_block(x, y, z), w.peek_meta(x, y, z), x, y, z, &mut boxes);
+    boxes.len() > 1
 }
 
 /// `World.isBlockFullCube`: the collision box has an average edge of 1.

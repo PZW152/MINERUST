@@ -393,6 +393,8 @@ pub struct MobView {
     pub prev_fuse: i32,
     pub wing: f32,
     pub prev_wing: f32,
+    /// `EntityChicken` destPos (previous, current): how far the wings open
+    pub wing_dest: [f32; 2],
     pub eat_timer: i32,
     pub fire: bool,
     /// dataWatcher 7 and 8: potion particle colour and ambience
@@ -4666,6 +4668,7 @@ impl Sim {
                 prev_fuse: m.prev_fuse,
                 wing: m.wing,
                 prev_wing: m.prev_wing,
+                wing_dest: [m.prev_wing_dest, m.wing_dest],
                 eat_timer: m.eat_timer,
                 fire: m.fire > 0,
                 potion: (m.potions.potion_color, m.potions.potion_ambient),
@@ -11124,5 +11127,26 @@ mod tests {
         assert!(!can_sit_on(w, [x + 2, y + 1, z + 1]), "not its head");
         assert!(can_sit_on(w, [x + 4, y + 1, z]));
         assert!(!can_sit_on(w, [x + 6, y + 1, z]), "an unlit furnace");
+    }
+
+    #[test]
+    fn items_rest_on_the_low_step_of_stairs() {
+        let (mut sim, x, y, z) = redstone_sim();
+        arena(&mut sim, x, y, z);
+        // ascending east: the low step is the west half
+        sim.world.set_block(x + 3, y + 1, z + 3, block::OAK_STAIRS, 0, 3);
+        let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        let st = crate::item::Stack::new(1, 0, 1);
+        let mut it = crate::entity::item::ItemEntity::new(900, st, [(x + 3) as f64 + 0.2, (y + 3) as f64, z as f64 + 3.5]);
+        it.e.motion = [0.0; 3];
+        sim.play.spawn(it);
+        let mut ys = Vec::new();
+        for _ in 0..60 {
+            let mut ev = Vec::new();
+            sim.step(&[Command::Player(feet, [-90.0, 0.0], false)], &mut ev);
+            ys.push(sim.play.items.iter().find(|i| i.id == 900).unwrap().e.pos[1] - y as f64);
+        }
+        // on the step (1.5 up) for good, not pushed up and falling back
+        assert!(ys[30..].iter().all(|&v| (v - 1.625).abs() < 1e-6), "{:?}", &ys[30..]);
     }
 }
