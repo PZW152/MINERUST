@@ -6390,6 +6390,43 @@ impl Game {
                 };
                 boss_seen = Some((name, m.health / m.max_health.max(1.0)));
             }
+            // RendererLivingEntity.doRender: a rider's body turns with its
+            // mount, its head at most 85 degrees off it
+            let rider;
+            let m = match m.mount.and_then(|id| self.mobs.iter().find(|o| o.id == id)) {
+                Some(mount) => {
+                    let lerp = |a: f32, b: f32| {
+                        let mut d = b - a;
+                        while d < -180.0 {
+                            d += 360.0;
+                        }
+                        while d >= 180.0 {
+                            d -= 360.0;
+                        }
+                        a + partial * d
+                    };
+                    let head = lerp(m.prev_head_yaw, m.head_yaw);
+                    let mut body = lerp(mount.prev_body_yaw, mount.body_yaw);
+                    let mut off = (head - body) % 360.0;
+                    if off >= 180.0 {
+                        off -= 360.0;
+                    }
+                    if off < -180.0 {
+                        off += 360.0;
+                    }
+                    off = off.clamp(-85.0, 85.0);
+                    body = head - off;
+                    if off * off > 2500.0 {
+                        body += off * 0.2;
+                    }
+                    let mut v = m.clone();
+                    v.prev_body_yaw = body;
+                    v.body_yaw = body;
+                    rider = v;
+                    &rider
+                }
+                None => m,
+            };
             crate::render::model::mob(
                 &mut dynamic,
                 &mut translucent,

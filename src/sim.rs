@@ -454,6 +454,8 @@ pub struct MobView {
     /// `EntityIronGolem.holdRoseTick` as the client counts it (filled in
     /// by the client from status 11; 0 from the server).
     pub hold_rose: i32,
+    /// `ridingEntity` when it is a mob (`S1BPacketEntityAttach(0, ...)`).
+    pub mount: Option<u32>,
 }
 
 /// The holder of a lead as the client draws it.
@@ -4678,6 +4680,7 @@ impl Sim {
                 head_course: [0.0; 2],
                 wither_heads: [m.wither.prev_heads, m.wither.heads],
                 hold_rose: 0,
+                mount: m.mount,
                 leash: m.leash.map(|l| match l {
                     crate::entity::mob::Leash::Player => LeashView::Player,
                     crate::entity::mob::Leash::Knot(b) => LeashView::Knot([

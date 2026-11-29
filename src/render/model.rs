@@ -235,6 +235,8 @@ pub struct Anim {
     pub wing: f32,
     pub sheep_head_y: f32,
     pub sheep_head_rot: Option<f32>,
+    /// `ModelBase.isRiding`
+    pub riding: bool,
 }
 
 fn quadruped(legh: f32, a: &Anim) -> Vec<Part> {
@@ -314,6 +316,16 @@ fn biped_gap(a: &Anim, thin: bool, zombie_arms: bool, g: f32) -> Vec<Part> {
     v[3].rot[0] = cos(a.swing * 0.6662) * 2.0 * a.amount * 0.5;
     v[4].rot[0] = cos(a.swing * 0.6662) * 1.4 * a.amount;
     v[5].rot[0] = cos(a.swing * 0.6662 + PI) * 1.4 * a.amount;
+    if a.riding {
+        // ModelBiped.setRotationAngles: seated (the zombie's arms below
+        // are set over this)
+        v[2].rot[0] += -PI / 5.0;
+        v[3].rot[0] += -PI / 5.0;
+        v[4].rot[0] = -PI * 2.0 / 5.0;
+        v[5].rot[0] = -PI * 2.0 / 5.0;
+        v[4].rot[1] = PI / 10.0;
+        v[5].rot[1] = -PI / 10.0;
+    }
     if zombie_arms {
         let f8 = sin(a.attack * PI);
         let f9 = sin((1.0 - (1.0 - a.attack) * (1.0 - a.attack)) * PI);
@@ -1068,6 +1080,7 @@ pub fn mob(
         } else {
             None
         }),
+        riding: m.mount.is_some(),
     };
     let hurt = m.hurt_time > 0 || m.death_time > 0;
     let tint = |c: [f32; 3]| {
