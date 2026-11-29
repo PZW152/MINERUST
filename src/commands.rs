@@ -144,7 +144,8 @@ fn block_by_text(s: &str, notes: &mut Vec<ChatMsg>) -> Result<u16, Fail> {
 }
 
 /// The commands `help` lists, by name, with their usage key.
-const COMMANDS: [(&str, &str); 25] = [
+const COMMANDS: [(&str, &str); 26] = [
+    ("achievement", "commands.achievement.usage"),
     ("clear", "commands.clear.usage"),
     ("difficulty", "commands.difficulty.usage"),
     ("effect", "commands.effect.usage"),
@@ -294,6 +295,12 @@ pub fn tab_complete(text: &str) -> Vec<String> {
             }
             "playsound" if n == 2 => matching_last(a, &players),
             "summon" if n == 1 => matching_last(a, &ENTITY_NAMES),
+            "achievement" if n == 1 => matching_last(a, &["give"]),
+            "achievement" if n == 2 => {
+                let v: Vec<&str> = crate::stats::ACHIEVEMENTS.iter().map(|e| e.0).collect();
+                matching_last(a, &v)
+            }
+            "achievement" if n == 3 => matching_last(a, &players),
             "testforblock" if n == 4 => matching_last(a, &block_names()),
             "difficulty" if n == 1 => matching_last(a, &["peaceful", "easy", "normal", "hard"]),
             "gamemode" if n == 1 => matching_last(a, &["survival", "creative", "adventure"]),
@@ -828,6 +835,49 @@ impl Sim {
                 ));
             }
             "summon" => self.summon(a, bpos, out)?,
+            "achievement" => {
+                if a.len() < 2 {
+                    return Err(usage("commands.achievement.usage"));
+                }
+                let known = crate::stats::ACHIEVEMENTS.iter().find(|e| e.0 == a[1]).map(|e| e.0);
+                if known.is_none() && a[1] != "*" {
+                    return Err(fail("commands.achievement.unknownAchievement", vec![a[1].into()]));
+                }
+                if a.len() >= 3 && a[2] != PLAYER_NAME && a[2] != "@p" {
+                    return Err(fail("commands.generic.player.notFound", vec![]));
+                }
+                if !a[0].eq_ignore_ascii_case("give") {
+                    return Err(usage("commands.achievement.usage"));
+                }
+                match known {
+                    None => {
+                        for (id, _) in crate::stats::ACHIEVEMENTS {
+                            self.achieve(id);
+                        }
+                        out.push(ChatMsg::tr("commands.achievement.give.success.all", vec![PLAYER_NAME.into()]));
+                    }
+                    Some(id) => {
+                        // the missing parents first, root down
+                        let mut chain = Vec::new();
+                        let mut cur = id;
+                        while let Some(p) = crate::stats::ACHIEVEMENTS.iter().find(|e| e.0 == cur).and_then(|e| e.1) {
+                            if self.stats_file.has_achievement_unlocked(p) {
+                                break;
+                            }
+                            chain.push(p);
+                            cur = p;
+                        }
+                        for p in chain.into_iter().rev() {
+                            self.achieve(p);
+                        }
+                        self.achieve(id);
+                        out.push(ChatMsg::tr(
+                            "commands.achievement.give.success.one",
+                            vec![PLAYER_NAME.into(), format!("\u{5}{id}")],
+                        ));
+                    }
+                }
+            }
             "enchant" => {
                 if a.len() < 2 {
                     return Err(usage("commands.enchant.usage"));
@@ -1256,6 +1306,73 @@ mod tests {
         let m = run(&mut sim, "/xp 3L");
         assert_eq!(m[0].key, "commands.xp.success.levels");
         assert_eq!(sim.splayer.xp_level, 3);
+    }
+
+    /// CommandAchievement gives the missing parents first, and every new
+    /// achievement is announced in the chat; a ghast's fireball punched
+    /// back (EntityFireball.attackEntityFrom) kills it and earns "Return
+    /// to Sender".
+    #[test]
+    fn achievements_are_announced_and_fireballs_go_back() {
+        use crate::entity::mob::{nether::Fireball, Kind};
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Survival,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        for _ in 0..20 {
+            sim.step(&[], &mut Vec::new());
+        }
+        let m = run(&mut sim, "/achievement give achievement.diamonds");
+        let earned: Vec<&str> = m
+            .iter()
+            .filter(|c| c.key == "chat.type.achievement")
+            .map(|c| c.args[1].trim_start_matches('\u{5}'))
+            .collect();
+        assert_eq!(
+            earned,
+            vec![
+                "achievement.openInventory",
+                "achievement.mineWood",
+                "achievement.buildWorkBench",
+                "achievement.buildPickaxe",
+                "achievement.buildFurnace",
+                "achievement.acquireIron",
+                "achievement.diamonds",
+            ]
+        );
+        assert!(m.iter().any(|c| c.key == "commands.achievement.give.success.one"));
+        assert_eq!(run(&mut sim, "/achievement give nope")[0].key, "commands.achievement.unknownAchievement");
+        run(&mut sim, "/achievement give achievement.portal");
+        // a ghast 20 blocks north, its fireball by the player, punched back
+        let f = sim.play.player.0;
+        let feet = [f[0], f[1] + 30.0, f[2]];
+        let look = Command::Player(feet, [180.0, 0.0], false);
+        sim.step(&[look.clone()], &mut Vec::new());
+        let mut r = JavaRandom::new(1);
+        let g = sim.mobs.spawn(Kind::Ghast, [feet[0], feet[1], feet[2] - 20.0], 0.0, &mut r);
+        let mut ball = Fireball::new(&mut JavaRandom::new(2), g, [feet[0], feet[1] + 0.5, feet[2] - 2.0], [0.0, 0.0, 1.0], false);
+        assert!(ball.deflect(180.0, 0.0));
+        sim.mobs.fireballs.push(ball);
+        let mut sent_back = false;
+        for _ in 0..60 {
+            let mut ev = Vec::new();
+            sim.step(&[look.clone()], &mut ev);
+            for e in ev {
+                if let Event::Chat(v) = e {
+                    sent_back |= v.iter().any(|c| c.key == "chat.type.achievement" && c.args[1].ends_with("ghast"));
+                }
+            }
+            if sent_back {
+                break;
+            }
+        }
+        assert!(sent_back, "Return to Sender");
+        assert!(sim.mobs.list.iter().find(|m| m.id == g).map_or(true, |m| m.health <= 0.0));
     }
 
     /// CommandSummon (with a JsonToNBT data tag and a mount),

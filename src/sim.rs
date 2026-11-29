@@ -326,7 +326,7 @@ pub enum Event {
     Push(Vec<([f64; 3], [f64; 3], [f64; 3])>),
     /// Fireballs and thrown eyes: position, previous position, kind
     /// (0 large fireball, 1 small fireball, 2 eye of ender).
-    Fireballs(Vec<([f64; 3], [f64; 3], u8)>),
+    Fireballs(Vec<([f64; 3], [f64; 3], u8, u32)>),
 }
 
 /// `EntityEnderEye`: floats towards the stronghold for four seconds.
@@ -514,6 +514,8 @@ pub struct Sim {
     vehicle_events: Vec<Event>,
     /// Sounds from vehicles outside their tick.
     vehicle_sounds: Vec<(&'static str, [f64; 3], f32, f32)>,
+    /// The last fireball id handed out.
+    next_fireball: u32,
     /// `ridingEntity` of the player: a boat's id.
     riding: Option<u32>,
     /// `EntityPlayer.playerLocation` while sleeping, `sleepTimer`, and the
@@ -788,6 +790,7 @@ impl Sim {
             mode_changed: false,
             vehicle_events: Vec::new(),
             vehicle_sounds: Vec::new(),
+            next_fireball: 0,
             riding: None,
             sleeping: None,
             sleep_timer: 0,
@@ -1635,6 +1638,15 @@ impl Sim {
 
     fn apply_more(&mut self, cmd: &Command) {
         match *cmd {
+            Command::Attack { id, .. } if id & crate::entity::mob::nether::FIREBALL_ID != 0 => {
+                // attackTargetEntityWithCurrentItem: a non-living target
+                // takes attackEntityFrom with the player as the source
+                self.splayer.food.add_exhaustion(0.3);
+                let (yaw, pitch) = (self.play.player.1, self.play.pitch);
+                if let Some(f) = self.mobs.fireballs.iter_mut().find(|f| f.id == id) {
+                    f.deflect(yaw, pitch);
+                }
+            }
             Command::Attack { id, sprint, .. } if id & crate::entity::vehicle::VEHICLE_ID != 0 => {
                 // attackTargetEntityWithCurrentItem against a non-living
                 // entity: no enchantment part, no critical hit
@@ -2155,6 +2167,21 @@ impl Sim {
             let d = self.difficulty;
             let regen = crate::gamerules::bool("naturalRegeneration");
             self.splayer.tick(&self.world, d, regen);
+            // EntityPlayerMP.onUpdateEntity: `ticksExisted % 20 * 5 == 0`
+            // is every 20 ticks
+            let explore = "achievement.exploreAllBiomes";
+            if self.splayer.e.ticks_existed % 20 == 0 && !self.stats_file.has_achievement_unlocked(explore) {
+                let f = self.play.player.0;
+                let name = self.world.biome(f[0].floor() as i32, f[2].floor() as i32).name.clone();
+                let set = self.stats_file.add_explored(&name);
+                let all = crate::stats::exploration_biomes();
+                if self.stats_file.can_unlock_achievement(explore)
+                    && set.len() == all.len()
+                    && all.iter().all(|b| set.iter().any(|s| s == b))
+                {
+                    self.achieve(explore);
+                }
+            }
             // EntityLivingBase.onDeathUpdate at deathTime 20: a player always
             // drops its experience (isPlayer), unless doMobLoot is off;
             // EntityPlayer.getExperiencePoints is 0 under keepInventory
@@ -4765,7 +4792,11 @@ impl Sim {
             );
         }
         self.world.rand = rnd;
-        let mut shots: Vec<([f64; 3], [f64; 3], u8)> = self
+        for f in self.mobs.fireballs.iter_mut().filter(|f| f.id == 0) {
+            self.next_fireball += 1;
+            f.id = crate::entity::mob::nether::FIREBALL_ID | self.next_fireball;
+        }
+        let mut shots: Vec<([f64; 3], [f64; 3], u8, u32)> = self
             .mobs
             .fireballs
             .iter()
@@ -4775,10 +4806,10 @@ impl Sim {
                     2 => 4,
                     _ => f.small as u8,
                 };
-                (f.pos, f.prev_pos, k)
+                (f.pos, f.prev_pos, k, f.id)
             })
             .collect();
-        shots.extend(self.eyes.iter().map(|e| (e.pos, e.prev, 2u8)));
+        shots.extend(self.eyes.iter().map(|e| (e.pos, e.prev, 2u8, 0)));
         events.push(Event::Fireballs(shots));
     }
 
@@ -5097,6 +5128,7 @@ impl Sim {
     /// the enchanted one), dropping what it had by its drop chance - 0.1.
     fn mobs_pick_up_loot(&mut self, play: &mut Play) {
         use crate::entity::player::Aabb;
+        let mut diamonds = false;
         use crate::item::{tool, ToolKind};
         // getArmorPosition
         let slot_of = |id: u16| -> usize {
@@ -5192,6 +5224,10 @@ impl Sim {
                 m.persistent = true;
                 let id = m.id;
                 let e = &mut play.items[ii];
+                // a diamond the player threw: getPlayerEntityByName(thrower)
+                if st.id == 264 && e.thrower {
+                    diamonds = true;
+                }
                 play.mob_collected.push((
                     crate::play::ItemView {
                         id: e.id,
@@ -5205,6 +5241,9 @@ impl Sim {
                 ));
                 e.e.dead = true;
             }
+        }
+        if diamonds {
+            self.achieve("achievement.diamondsToYou");
         }
         // Entity.entityDropItem(stack, 0): at the feet, 10 ticks before it
         // can be picked up
@@ -5483,6 +5522,14 @@ impl Sim {
         }
         if std::mem::take(&mut self.mode_changed) {
             events.push(Event::GameMode(self.play.mode));
+        }
+        // StatisticsFile.unlockAchievement: "Player has just earned the
+        // achievement [...]"
+        for id in std::mem::take(&mut self.stats_file.announce) {
+            self.chat_out.push(crate::chat::ChatMsg::tr(
+                "chat.type.achievement",
+                vec![commands::PLAYER_NAME.into(), format!("\u{5}{id}")],
+            ));
         }
         if !self.chat_out.is_empty() {
             events.push(Event::Chat(std::mem::take(&mut self.chat_out)));

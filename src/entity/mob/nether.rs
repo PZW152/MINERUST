@@ -16,7 +16,15 @@ pub struct Fireball {
     ticks: i32,
     /// `EntityWitherSkull`: 1 black, 2 blue (`isInvulnerable`).
     pub wither: u8,
+    /// The entity id the client knows it by (`FIREBALL_ID` and a counter;
+    /// 0 until the server hands one out).
+    pub id: u32,
+    /// `shootingEntity` is the player (it sent the ball back).
+    pub by_player: bool,
 }
+
+/// Marks a fireball's id among the entity ids.
+pub const FIREBALL_ID: u32 = 0x2000_0000;
 
 impl Fireball {
     /// `shootingEntity`
@@ -41,7 +49,29 @@ impl Fireball {
             shooter: u32::MAX,
             ticks: 0,
             wither: 0,
+            id: 0,
+            by_player: false,
         }
+    }
+
+    /// `EntityFireball.attackEntityFrom` by the player: it flies along the
+    /// player's look (`getLookVec`) and the player becomes its shooter.
+    /// Small fireballs and wither skulls are not hit (`canBeCollidedWith`).
+    pub fn deflect(&mut self, yaw: f32, pitch: f32) -> bool {
+        if self.small || self.wither != 0 {
+            return false;
+        }
+        let r = 0.017453292f32;
+        let f1 = math::cos(-yaw * r - std::f32::consts::PI);
+        let f2 = math::sin(-yaw * r - std::f32::consts::PI);
+        let f3 = -math::cos(-pitch * r);
+        let f4 = math::sin(-pitch * r);
+        let look = [(f2 * f3) as f64, f4 as f64, (f1 * f3) as f64];
+        self.motion = look;
+        self.acc = [look[0] * 0.1, look[1] * 0.1, look[2] * 0.1];
+        self.shooter = u32::MAX;
+        self.by_player = true;
+        true
     }
 
     /// `new EntityFireball(world, shooter, ax, ay, az)` placed at `pos`.
@@ -66,6 +96,8 @@ impl Fireball {
             shooter,
             ticks: 0,
             wither: 0,
+            id: 0,
+            by_player: false,
         }
     }
 }
@@ -133,7 +165,8 @@ pub fn tick_fireball(
         min: [b.min[0] - 0.3, b.min[1] - 0.3, b.min[2] - 0.3],
         max: [b.max[0] + 0.3, b.max[1] + 0.3, b.max[2] + 0.3],
     };
-    if player.attackable {
+    // the shooter is safe for its first 25 ticks
+    if player.attackable && !(f.by_player && f.ticks < 25) {
         if let Some(t) = ray_box(from, d, &grow(&player.bb())) {
             if t <= reach_t {
                 best = Some((Impact::Player, t));

@@ -485,7 +485,7 @@ pub struct Game {
     /// Primed TNT: position, previous position, fuse.
     tnt: Vec<([f64; 3], [f64; 3], i32)>,
     /// Fireballs and thrown eyes: position, previous position, kind.
-    fireballs: Vec<([f64; 3], [f64; 3], u8)>,
+    fireballs: Vec<([f64; 3], [f64; 3], u8, u32)>,
     /// Mob under the crosshair and its distance.
     target_mob: Option<(u32, f64)>,
     pub stats: Stats,
@@ -5859,6 +5859,25 @@ impl Game {
                     }
                 }
             }
+            // EntityLargeFireball: canBeCollidedWith, a 1 x 1 box with a
+            // collision border of 1.0
+            for &(pos, _, kind, id) in &self.fireballs {
+                if kind != 0 || id == 0 {
+                    continue;
+                }
+                let bb = crate::entity::player::Aabb {
+                    min: [pos[0] - 1.5, pos[1] - 1.0, pos[2] - 1.5],
+                    max: [pos[0] + 1.5, pos[1] + 2.0, pos[2] + 1.5],
+                };
+                if let Some(t) = crate::entity::mob::ray_box(eye, look, &bb) {
+                    if t <= reach
+                        && block_d.map_or(true, |d| t < d)
+                        && self.target_mob.map_or(true, |x| t < x.1)
+                    {
+                        self.target_mob = Some((id, t));
+                    }
+                }
+            }
             if self.target_mob.is_some() {
                 self.selected = None;
             }
@@ -6693,7 +6712,7 @@ impl Game {
         let fire_tex = self.atlas.mob_tex("../items/fireball");
         let eye_tex = self.atlas.mob_tex("../items/ender_eye");
         {
-            for &(pos, prev, kind) in &self.fireballs {
+            for &(pos, prev, kind, _) in &self.fireballs {
                 // RenderWitherSkull
                 if kind == 3 || kind == 4 {
                     let name = if kind == 4 { "wither/wither_invulnerable" } else { "wither/wither" };

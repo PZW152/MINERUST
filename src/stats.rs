@@ -54,6 +54,32 @@ pub const ACHIEVEMENTS: &[(&str, Option<&str>)] = &[
 
 pub const OPEN_INVENTORY: &str = "achievement.openInventory";
 
+/// `Achievement.setSpecial`: shown purple instead of green.
+pub fn is_special(id: &str) -> bool {
+    matches!(
+        id,
+        "achievement.onARail"
+            | "achievement.flyPig"
+            | "achievement.snipeSkeleton"
+            | "achievement.ghast"
+            | "achievement.theEnd"
+            | "achievement.theEnd2"
+            | "achievement.overkill"
+            | "achievement.fullBeacon"
+            | "achievement.exploreAllBiomes"
+    )
+}
+
+/// `BiomeGenBase.explorationBiomesList`: the biomes under 128 but the
+/// Nether, the End, the frozen ocean and the extreme hills edge.
+pub fn exploration_biomes() -> Vec<&'static str> {
+    (0..128)
+        .filter(|id| !matches!(id, 8 | 9 | 10 | 20))
+        .filter_map(crate::world::biome::get)
+        .map(|b| b.name.as_str())
+        .collect()
+}
+
 /// `Achievement.theItemStack`: item id and damage of the icon.
 pub fn icon(id: &str) -> (u16, i32) {
     match id {
@@ -108,6 +134,9 @@ pub struct StatisticsFile {
     /// stat id and its JSON value, in file order
     data: Vec<(String, Json)>,
     dirty: Vec<String>,
+    /// Achievements unlocked since the last look, for the chat
+    /// (`chat.type.achievement`).
+    pub announce: Vec<String>,
 }
 
 impl StatisticsFile {
@@ -130,6 +159,7 @@ impl StatisticsFile {
             path,
             data: Vec::new(),
             dirty: Vec::new(),
+            announce: Vec::new(),
         };
         s.read_stat_file();
         s
@@ -192,7 +222,51 @@ impl StatisticsFile {
         if !self.dirty.iter().any(|d| d == id) {
             self.dirty.push(id.to_string());
         }
+        // unlockAchievement: a new one is announced
+        // (isAnnouncingPlayerAchievements)
+        if old == 0 {
+            self.announce.push(id.to_string());
+        }
         old == 0
+    }
+
+    /// `EntityPlayerMP.updateBiomesExplored`: the biome's name joins the
+    /// achievement's progress set; returns the set.
+    pub fn add_explored(&mut self, name: &str) -> Vec<String> {
+        let id = "achievement.exploreAllBiomes";
+        let i = match self.data.iter().position(|e| e.0 == id) {
+            Some(i) => i,
+            None => {
+                self.data.push((id.to_string(), Json::Num(0.0)));
+                self.data.len() - 1
+            }
+        };
+        let e = &mut self.data[i].1;
+        if !matches!(e, Json::Obj(_)) {
+            let v = match e {
+                Json::Num(n) => *n,
+                _ => 0.0,
+            };
+            *e = Json::Obj(vec![("value".to_string(), Json::Num(v))]);
+        }
+        let Json::Obj(fields) = e else { unreachable!() };
+        if !fields.iter().any(|f| f.0 == "progress") {
+            fields.push(("progress".to_string(), Json::Arr(Vec::new())));
+        }
+        let p = fields.iter_mut().find(|f| f.0 == "progress").unwrap();
+        if !matches!(p.1, Json::Arr(_)) {
+            p.1 = Json::Arr(Vec::new());
+        }
+        let Json::Arr(list) = &mut p.1 else { unreachable!() };
+        if !list.iter().any(|j| matches!(j, Json::Str(s) if s == name)) {
+            list.push(Json::Str(name.to_string()));
+        }
+        list.iter()
+            .filter_map(|j| match j {
+                Json::Str(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// `EntityPlayer.addStat(stat, n)` for a general statistic
@@ -384,6 +458,7 @@ mod tests {
             path: None,
             data: Vec::new(),
             dirty: Vec::new(),
+            announce: Vec::new(),
         };
         assert!(!s.trigger_achievement("achievement.mineWood"));
         assert!(s.trigger_achievement(OPEN_INVENTORY));

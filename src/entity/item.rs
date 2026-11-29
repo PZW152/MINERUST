@@ -20,6 +20,8 @@ pub struct ItemEntity {
     pub health: i32,
     /// `hoverStart`: random phase of the bobbing animation.
     pub hover: f32,
+    /// `func_145799_b`: the player threw it (the `Thrower` tag).
+    pub thrower: bool,
 }
 
 impl ItemEntity {
@@ -66,6 +68,7 @@ impl ItemEntity {
             pickup_delay: 0,
             health: 5,
             hover,
+            thrower: false,
         }
     }
 

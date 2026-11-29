@@ -9,7 +9,8 @@
 
 ## 2026-11-29
 
-- Jockeys sit: a skeleton on a spider or a zombie on a chicken takes ModelBiped's riding pose, and its body turns with the mount with the head at most 85 degrees off (RendererLivingEntity.doRender)
+- New achievements are announced in chat ("Player has just earned the achievement [...]", green, purple for the special ones); /achievement give (the missing parents first, or *); Sniper Duel, Return to Sender, Adventuring Time (the biome set kept as the stat file's progress) and Diamonds to you! (a mob picks up a diamond the player threw; items keep their Thrower). Ghast fireballs can be punched back (EntityFireball.attackEntityFrom: along the player's look, the player becomes the shooter), and kill the ghast they hit
+- `b227457` - Jockeys sit: a skeleton on a spider or a zombie on a chicken takes ModelBiped's riding pose, and its body turns with the mount with the head at most 85 degrees off (RendererLivingEntity.doRender)
 - `1f4b938` - Commands /summon (with JsonToNBT data tags and Riding, onSpawnWithEgg without a tag), /enchant, /playsound, /testfor, /testforblock and /tell (msg, w), in help and Tab completion
 - `70d3712` - Iron golems hold out the poppy they offer children (RenderIronGolem.renderEquippedItems with renderBlockAsItem's crossed squares, ModelIronGolem's raised right arm), timed on the client from status 11 as vanilla does. `MINERUST_GOLEM_ROSE=n` shows it for screenshots
 - `52ecc29` - Zombie sieges (VillageSiege): around midnight, one night in ten, twenty zombies come to a village of ten doors and twenty villagers the player is in, with the village as their home. Vanilla 1.7.10 never returns the spawn position from findSpawnPos, so sieges never come there; `--vanilla-parity` keeps that

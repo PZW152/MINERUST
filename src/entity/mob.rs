@@ -16,7 +16,7 @@ mod end;
 mod extra;
 pub mod horse;
 pub mod wither;
-mod nether;
+pub mod nether;
 pub use extra::{Other, Puff, Strike, VilNote};
 pub use nether::Fireball;
 
@@ -552,6 +552,11 @@ pub struct Mob {
     /// The entity of the blow that killed the mob (`onDeath`'s
     /// `DamageSource.getEntity`).
     pub killer: Option<ai::Target>,
+    /// The blow comes from an arrow (`getSourceOfDamage` is an
+    /// `EntityArrow`), set by the caller before `hurt`, and whether the
+    /// killing one did.
+    pub by_arrow: bool,
+    killed_by_arrow: bool,
     // per-kind state
     /// Sheep fleece colour / villager profession / skeleton type.
     pub variant: i32,
@@ -974,6 +979,8 @@ impl Mob {
             nav_enter: true,
             vil_notes: Vec::new(),
             killer: None,
+            by_arrow: false,
+            killed_by_arrow: false,
             variant: 0,
             sheared: false,
             fuse: 0,
@@ -2538,6 +2545,7 @@ impl Mob {
         drown: bool,
     ) -> bool {
         let src = self.hurt_src.take();
+        let arrow = std::mem::take(&mut self.by_arrow);
         // EntityWolf.attackEntityFrom: another mob's damage is (d + 1) / 2
         if self.kind == Kind::Wolf && matches!(src, Some(ai::Target::Mob(_))) {
             amount = (amount + 1.0) / 2.0;
@@ -2604,6 +2612,7 @@ impl Mob {
         self.health -= applied;
         if self.health <= 0.0 {
             self.killer = src;
+            self.killed_by_arrow = arrow;
         }
         // EntityAnimal.attackEntityFrom
         self.in_love = 0;
@@ -3843,7 +3852,21 @@ impl Mobs {
                         }
                         nether::Impact::Mob(id) => {
                             if let Some(t) = self.list.iter_mut().find(|m| m.id == id) {
-                                let dmg = if f.small { 5.0 } else { 6.0 };
+                                let mut dmg = if f.small { 5.0 } else { 6.0 };
+                                // DamageSource.causeFireballDamage(ball, shootingEntity)
+                                t.hurt_src = if f.by_player {
+                                    Some(ai::Target::Player)
+                                } else if f.shooter_id() != u32::MAX {
+                                    Some(ai::Target::Mob(f.shooter_id()))
+                                } else {
+                                    None
+                                };
+                                // EntityGhast.attackEntityFrom: its own fireball
+                                // sent back by a player kills it
+                                if t.kind == Kind::Ghast && f.by_player && !f.small {
+                                    dmg = 1000.0;
+                                    out.achievements.push("achievement.ghast");
+                                }
                                 if !(f.small && t.kind.fireproof())
                                     && t.hurt(dmg, Some(f.pos), true)
                                 {
@@ -3989,6 +4012,14 @@ impl Mobs {
             if m.health <= 0.0 && m.death_time == 0 {
                 let by_player = m.recently_hit > 0;
                 let looting = m.looting;
+                // EntitySkeleton.onDeath: shot dead by the player 50 or
+                // more blocks away
+                if m.kind == Kind::Skeleton && m.killed_by_arrow && m.killer == Some(ai::Target::Player) {
+                    let (dx, dz) = (player.feet[0] - m.pos[0], player.feet[2] - m.pos[2]);
+                    if dx * dx + dz * dz >= 2500.0 {
+                        out.achievements.push("achievement.snipeSkeleton");
+                    }
+                }
                 // EntityVillager.onDeath / EntityIronGolem.onDeath
                 if let Some(v) = m.village.and_then(|id| w.villages.get_mut(id)) {
                     let name = crate::sim::commands::PLAYER_NAME;
@@ -6279,6 +6310,7 @@ fn tick_arrows(
                             Shooter::Mob(id) => Some(ai::Target::Mob(id)),
                             Shooter::None => None,
                         };
+                        m.by_arrow = true;
                         let ok = m.hurt(h.damage as f32, src, true);
                         if ok {
                             match a.shooter {

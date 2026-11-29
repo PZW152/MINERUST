@@ -56,6 +56,12 @@ fn arg_text(a: &str, lang: &Lang) -> String {
     if let Some(k) = a.strip_prefix('\u{1}') {
         return lang.get(k).to_string();
     }
+    // \u{5}id: Achievement.func_150955_j, "[name]" in green (purple if
+    // special)
+    if let Some(id) = a.strip_prefix('\u{5}') {
+        let c = if crate::stats::is_special(id) { '5' } else { 'a' };
+        return format!("\u{a7}{c}[{}]\u{a7}r", lang.get(id));
+    }
     // \u{3}id:lvl: Enchantment.getTranslatedName
     if let Some(r) = a.strip_prefix('\u{3}') {
         let (id, lvl) = r.split_once(':').unwrap_or(("0", "1"));

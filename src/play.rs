@@ -811,6 +811,9 @@ impl Play {
         let eye = y + 1.62f32 as f64;
         let mut e = ItemEntity::new(id, s, [x, eye - 0.3f32 as f64 + 0.12f32 as f64, z]);
         e.pickup_delay = 40;
+        // func_146097_a(stack, random, traceItem): a thrown item, not the
+        // death scatter, knows its thrower
+        e.thrower = !random_choice;
         let pr = &mut self.prand;
         if random_choice {
             let f6 = pr.next_float() * 0.5;
@@ -3219,6 +3222,9 @@ impl Play {
                 v.extend(e.e.nbt_fields(dim, e.id));
                 v.push(("Health", Nbt::Short(e.health as u8 as i16)));
                 v.push(("Age", Nbt::Short(e.age as i16)));
+                if e.thrower {
+                    v.push(("Thrower", Nbt::String(crate::sim::commands::PLAYER_NAME.into())));
+                }
                 v.push(("Item", item_nbt(None, &e.stack)));
                 compound(v)
             })
@@ -3387,6 +3393,7 @@ impl Play {
         e.e.fire = t.int("Fire").unwrap_or(0) as i32;
         e.age = t.int("Age").unwrap_or(0) as i32;
         e.health = (t.int("Health").unwrap_or(5) & 255) as i32;
+        e.thrower = t.string("Thrower").is_some_and(|n| n == crate::sim::commands::PLAYER_NAME);
         e.pickup_delay = 0;
         self.spawn(e);
     }

@@ -27,7 +27,8 @@ AI：
 - [ ] 蠹魚被魔法傷害（藥水）時也會召喚同伴（`DamageSource.magic`），目前只認有來源實體的傷害
 
 生成與狀態：
-- [ ] 殭屍增援的剩餘部分：丟擲物、火焰彈與爆炸造成的傷害還不知道來源實體（`DamageSource.getEntity`，只看攻擊目標）；找生成點時 `checkNoEntityCollision` 只看生物、玩家與船，沒看礦車、點燃的 TNT 與掉落方塊；跟隨距離的 `Random zombie-spawn bonus` 修飾值
+- [ ] 火焰彈的飛行與碰撞（`EntityFireball.onUpdate`）是分段步進的射線，不是原版的 `rayTraceBlocks` 加實體 AABB；只有被玩家打回的火焰彈記得射手是玩家
+- [ ] 殭屍增援的剩餘部分：丟擲物與爆炸造成的傷害還不知道來源實體（`DamageSource.getEntity`，只看攻擊目標）；找生成點時 `checkNoEntityCollision` 只看生物、玩家與船，沒看礦車、點燃的 TNT 與掉落方塊；跟隨距離的 `Random zombie-spawn bonus` 修飾值
 - [ ] `onSpawnWithEgg` 的其餘部分：殭屍的擊退抗性加成、跟隨距離的 `nextGaussian`、蜘蛛在困難模式的藥水效果、
       豹貓生成時的幼貓、馬的逐行核對
 - [ ] 區塊的 `InhabitedTime`：Anvil 存檔已讀寫；MINERUST 自己的存檔格式（`level.txt` 世界）還不存，重新載入從 0 開始
@@ -95,11 +96,10 @@ AI：
 介面：
 - [ ] 書的剩餘部分：書本複製配方（`RecipeBookCloning`）、`generation` 標籤、在講台以外由指令給的書的格式碼檢查
 - [ ] 統計與成就：已有統計檔（`stats/<uuid>.json`，`src/stats.rs`）、成就樹、成就提示框（`GuiAchievement`）與
-      「Taking Inventory」。待做：一般統計尚缺 leaveGame、騎乘距離、殺玩家、用弓箭等間接方式的擊殺、創造模式與非放置類的使用次數、統計頁的欄位排序與圖示說明；成就尚缺 snipeSkeleton、ghast、exploreAllBiomes、diamondsToYou 的觸發點、成就畫面的滾輪縮放（`GuiAchievements` 已完成，縮放固定為 1）、
-      `/achievement` 指令、成就的聊天公告
+      「Taking Inventory」。待做：一般統計尚缺 leaveGame、騎乘距離、殺玩家、用弓箭等間接方式的擊殺、創造模式與非放置類的使用次數、統計頁的欄位排序與圖示說明；成就畫面的滾輪縮放（`GuiAchievements` 已完成，縮放固定為 1）；`/achievement give` 只接受成就，不接受一般統計（`StatList.getOneShotStat`）
 - [ ] 資源包、使用統計（Snooper）、直播畫面
 - [ ] 告示牌與名字標籤的格式碼：顏色與 `§r` 已完成，粗體、斜體、底線、刪除線、亂碼（`§k`）還畫成一般字；輸入法的候選窗位置（`set_ime_cursor_area`，原版由系統決定，需確認）
-- [ ] 指令：spreadplayers、achievement、tellraw、scoreboard、debug、defaultgamemode、publish；`/summon` 還不能造的實體（經驗球、箭與丟擲物、火焰彈、畫與展示框、拴繩結、終界水晶、巨人、煙火，`EntityList.createEntityFromNBT` 這些類別的 `readFromNBT` 還沒接上）；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
+- [ ] 指令：spreadplayers、tellraw、scoreboard、debug、defaultgamemode、publish；`/summon` 還不能造的實體（經驗球、箭與丟擲物、火焰彈、畫與展示框、拴繩結、終界水晶、巨人、煙火，`EntityList.createEntityFromNBT` 這些類別的 `readFromNBT` 還沒接上）；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
 
 系統：
 - [ ] 多人與區域網路（協定 5）
