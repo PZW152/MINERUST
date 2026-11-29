@@ -7099,19 +7099,6 @@ impl Game {
         let mut ui = crate::gui::Ui::new(&ui_atlas, w, h);
         // updateCameraAndRender: no GuiIngame with hideGUI and no screen
         let hud_hidden = self.hide_gui && self.screen == Screen::Playing;
-        // GuiIngame.renderGameOverlay begins with renderVignette (fancy
-        // graphics only): the screen's edges darken as the player's own
-        // spot does, easing in by a hundredth a frame
-        if !hud_hidden && self.loading == 2 && self.settings().fancy_graphics {
-            let mut b = 1.0 - self.player_brightness();
-            b = b.clamp(0.0, 1.0);
-            self.vignette = (self.vignette as f64 + (b - self.vignette) as f64 * 0.01) as f32;
-            if let Some(t) = self.atlas.mob_tex("../misc/vignette") {
-                let c = (self.vignette * 255.0) as u32 & 0xFF;
-                ui.atlas_rect(0.0, 0.0, ui.w, ui.h, t.rect, c << 16 | c << 8 | c, 1.0);
-                ui.vignette = ui.v.len() as u32;
-            }
-        }
         if self.loading < 2 {
             // the integrated server's spawn area first, then the chunks
             // around the player drawn
@@ -7226,6 +7213,21 @@ impl Game {
                     0xFFFFFF,
                     0.9,
                 );
+            }
+        }
+        // GuiIngame.renderGameOverlay begins with renderVignette (fancy
+        // graphics only), over the overlays EntityRenderer drew with the
+        // world (water, fire): the screen's edges darken as the player's own
+        // spot does, easing in by a hundredth a frame
+        if !hud_hidden && self.loading == 2 && self.settings().fancy_graphics {
+            let mut b = 1.0 - self.player_brightness();
+            b = b.clamp(0.0, 1.0);
+            self.vignette = (self.vignette as f64 + (b - self.vignette) as f64 * 0.01) as f32;
+            if let Some(t) = self.atlas.mob_tex("../misc/vignette") {
+                ui.vignette_start = ui.v.len() as u32;
+                let c = (self.vignette * 255.0) as u32 & 0xFF;
+                ui.atlas_rect(0.0, 0.0, ui.w, ui.h, t.rect, c << 16 | c << 8 | c, 1.0);
+                ui.vignette = ui.v.len() as u32;
             }
         }
         // GuiIngame.renderPumpkinBlur
@@ -7437,7 +7439,7 @@ impl Game {
         // Minecraft.runGameLoop: guiAchievement.updateAchievementWindow, last
         self.gui_achievement.draw(&mut ui, true);
         let ui_glint = std::mem::take(&mut ui.glint);
-        let ui_vignette = ui.vignette;
+        let ui_vignette = (ui.vignette_start, ui.vignette);
         let ui_verts = ui.v;
         // RenderGlobal.drawSelectionBox: getSelectedBoundingBoxFromPool
         // (EntityRenderer.renderWorld skips it while F1 hides the GUI)
@@ -7595,7 +7597,7 @@ pub fn draw_ui_only(
         clouds: None,
         ui,
         ui_glint: &[],
-        ui_vignette: 0,
+        ui_vignette: (0, 0),
         glint_rect: [0.0; 4],
         dynamic: &[],
         crack: &[],

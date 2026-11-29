@@ -404,7 +404,7 @@ pub struct Frame<'a> {
     /// the atlas tile of `textures/misc/enchanted_item_glint.png`.
     pub ui_glint: &'a [(u32, u32)],
     /// Leading vertices of `ui` that are `GuiIngame.renderVignette`.
-    pub ui_vignette: u32,
+    pub ui_vignette: (u32, u32),
     pub glint_rect: [f32; 4],
     /// Camera-relative quads drawn with the terrain shader (dropped items).
     pub dynamic: &'a [Vertex],
@@ -3162,15 +3162,20 @@ impl Renderer {
                     0.0,
                 ];
                 let mut at = 0usize;
-                let vg = (frame.ui_vignette as usize).min(ui_count);
-                if vg > 0 {
+                let v0 = (frame.ui_vignette.0 as usize).min(ui_count);
+                let vg = (frame.ui_vignette.1 as usize).min(ui_count);
+                if vg > v0 {
+                    // the water and fire overlays under it
+                    if v0 > 0 {
+                        dev.cmd_draw(cmd, v0 as u32, 1, 0, 0);
+                    }
                     dev.cmd_bind_pipeline(
                         cmd,
                         vk::PipelineBindPoint::GRAPHICS,
                         self.pipe_gui_vignette,
                     );
                     push(scale, [1.0; 4]);
-                    dev.cmd_draw(cmd, vg as u32, 1, 0, 0);
+                    dev.cmd_draw(cmd, (vg - v0) as u32, 1, v0 as u32, 0);
                     dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_gui);
                     push(scale, [1.0; 4]);
                     at = vg;

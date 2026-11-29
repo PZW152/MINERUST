@@ -113,7 +113,6 @@ AI：
       3D 立體（anaglyph）、進階 OpenGL（遮蔽查詢）、FBO；平滑光照關閉時，`mesher.rs` 裡還沒改走 `rb` 的方塊（門、液體等）不會跟著變
 - [ ] 盔甲模型上的附魔光澤（`RenderBiped` 的 `shouldRenderPass` 第二層）、方塊物品與第三人稱手持物的光澤（手持、掉落物、展示框中的平面物品已完成）；手持箱子與掉落箱子的模型
 - [ ] 粒子系統（`EffectRenderer` 與所有 `EntityFX`）逐類核對
-- [ ] 第一人稱著火畫面目前畫在暈影之上（原版在暈影之下）
 - [ ] 與原版截圖比對（`tools/shotcompare.py`）找到、還沒查原因的差異：
   - 手持物品（第一人稱）仍用固定的面亮度，原版用 `RenderHelper.enableStandardItemLighting`（空手的手臂已改，見 `entities::hand`）
   - F3 的 `C:` 行（`f3` 場景）：同一位置原版 649/4624、F 924、E 3051，這裡 515、F 970、E 3139。先對照
