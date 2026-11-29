@@ -2125,6 +2125,13 @@ impl Sim {
         if let Some(g) = self.rules_pending.take() {
             crate::gamerules::install(g);
         }
+        // --open horse: the first tame horse's inventory, 60 ticks in
+        // (screenshots)
+        if self.server_ticks == 60 && std::env::var("MINERUST_OPEN").is_ok_and(|v| v == "horse") {
+            if let Some(id) = self.mobs.list.iter().find(|m| m.horse_tame()).map(|m| m.id) {
+                self.open_horse(id);
+            }
+        }
         // --sleep "x y z": use that bed once, 40 ticks in (screenshots)
         if self.server_ticks == 40 {
             if let Ok(v) = std::env::var("MINERUST_SLEEP") {

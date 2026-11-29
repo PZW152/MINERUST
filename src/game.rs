@@ -4509,6 +4509,7 @@ impl Game {
             mouse: self.gui_mouse_i(),
             age: self.ticks as f32 + self.partial,
             ench: Some(self.enchant_state(self.partial)),
+            horse: None,
         };
         let keys = self.container_keys();
         let mut gui = std::mem::take(&mut self.gui);
@@ -7389,6 +7390,10 @@ impl Game {
                     mouse: (m.0.floor() as i32, m.1.floor() as i32),
                     age: self.ticks as f32 + partial,
                     ench: Some(self.enchant_state(partial)),
+                    horse: match self.view.open {
+                        crate::play::Open::Horse(id, ..) => self.mobs.iter().find(|m| m.id == id),
+                        _ => None,
+                    },
                 };
                 self.gui.draw(&mut ui, &frame, &self.lang, &lines);
                 if let Some(a) = &self.anvil {

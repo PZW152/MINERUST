@@ -874,11 +874,79 @@ pub fn mob(
     partial: f32,
     light: [u8; 4],
 ) {
+    let base = translate(rel[0], rel[1], rel[2]);
+    mob_at(out, translucent, tex, block, item, m, rel, &base, partial, light);
+}
+
+/// `GuiInventory.func_147046_a` for a mob (the horse of
+/// `GuiScreenHorseInventory`): `(x, y)` its feet in GUI pixels, `scale`,
+/// and the mouse offsets that turn it. GUI-space quads, GUI-lit.
+#[allow(clippy::too_many_arguments)]
+pub fn mob_gui(
+    atlas: &super::atlas::Atlas,
+    m: &MobView,
+    x: f32,
+    y: f32,
+    scale: f32,
+    dx: f32,
+    dy: f32,
+) -> Vec<Vertex> {
+    let a = (dx / 40.0).atan();
+    let b = (dy / 40.0).atan();
+    let mut v = m.clone();
+    // renderYawOffset, rotationYaw(Head) and rotationPitch for the drawing
+    v.body_yaw = a * 20.0;
+    v.prev_body_yaw = v.body_yaw;
+    v.head_yaw = a * 40.0;
+    v.prev_head_yaw = v.head_yaw;
+    v.pitch = -b * 20.0;
+    v.prev_pitch = v.pitch;
+    v.hurt_time = 0;
+    v.death_time = 0;
+    let sc = super::entities::scale;
+    let mut mat = translate(x, y, 50.0);
+    mat = mul(&mat, &sc(-scale, scale, scale));
+    mat = mul(&mat, &rot_z(180.0));
+    // RenderHelper.enableStandardItemLighting under glRotatef(135, 0, 1, 0)
+    let light_m = mul(&mul(&sc(-1.0, 1.0, 1.0), &rot_z(180.0)), &rot_y(135.0));
+    mat = mul(&mat, &super::rot_x(-b * 20.0));
+    let mut raw = Vec::new();
+    let mut translucent = Vec::new();
+    mob_at(
+        &mut raw,
+        &mut translucent,
+        &|n| atlas.mob_tex(n),
+        &|o, id, meta, mt, l| super::entities::block_model(o, atlas, id, meta, mt, l),
+        &|o, s, mt, l| super::entities::render_item(o, atlas, s, mt, l),
+        &v,
+        [0.0; 3],
+        &mat,
+        1.0,
+        [240, 240, 0, 0],
+    );
+    raw.extend(translucent);
+    sort_quads(gui_quads(raw, &light_m, Some([1.0; 4])))
+}
+
+/// `doRender` with the transform up to the entity's position given.
+#[allow(clippy::too_many_arguments)]
+fn mob_at(
+    out: &mut Vec<Vertex>,
+    translucent: &mut Vec<Vertex>,
+    tex: &dyn Fn(&str) -> Option<Tex>,
+    block: &dyn Fn(&mut Vec<Vertex>, u8, u8, &Mat4, [u8; 4]),
+    item: &dyn Fn(&mut Vec<Vertex>, crate::item::Stack, &Mat4, [u8; 4]),
+    m: &MobView,
+    rel: [f32; 3],
+    base: &Mat4,
+    partial: f32,
+    light: [u8; 4],
+) {
     let body = lerp_angle(m.prev_body_yaw, m.body_yaw, partial);
     let head = lerp_angle(m.prev_head_yaw, m.head_yaw, partial);
     let pitch = m.prev_pitch + (m.pitch - m.prev_pitch) * partial;
     let age = m.ticks as f32 + partial;
-    let mut mat = translate(rel[0], rel[1], rel[2]);
+    let mut mat = *base;
     match m.kind {
         Kind::Squid => {
             // RenderSquid.rotateCorpse
@@ -926,7 +994,7 @@ pub fn mob(
         let f3 = super::model3::ring(m, 7, partial)[0] as f32;
         let f4 =
             (super::model3::ring(m, 5, partial)[1] - super::model3::ring(m, 10, partial)[1]) as f32;
-        mat = translate(rel[0], rel[1], rel[2]);
+        mat = *base;
         mat = mul(&mat, &rot_y(-f3));
         mat = mul(&mat, &super::rot_x(f4 * 10.0));
         mat = mul(&mat, &translate(0.0, 0.0, 1.0));

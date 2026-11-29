@@ -251,6 +251,8 @@ pub struct Frame<'a> {
     /// `GuiEnchantment`: the player's level, creative mode, and the book's
     /// interpolated `open` and `flip`.
     pub ench: Option<EnchantState>,
+    /// The horse of an open horse inventory, as the client sees it.
+    pub horse: Option<&'a crate::sim::MobView>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -599,6 +601,14 @@ impl GuiContainer {
             if let (Open::Enchant(_), Some(e)) = (&view.open, f.ench) {
                 enchant_background(ui, view, &e, lf, tf, f.mouse);
             }
+        }
+        // GuiScreenHorseInventory.drawGuiContainerBackgroundLayer: the
+        // horse, turned towards the mouse (func_147046_a at scale 17)
+        if let (true, Open::Horse(..), Some(h)) = (own, &view.open, f.horse) {
+            let (hx, hy) = (lf + 51.0, tf + 60.0);
+            let (mx, my) = (f.mouse.0 as f32, f.mouse.1 as f32);
+            let q = crate::render::model::mob_gui(ui.atlas(), h, hx, hy, 17.0, hx - mx, tf + 75.0 - 50.0 - my);
+            ui.push_model(&q);
         }
         if own && matches!(view.open, Open::Inventory | Open::None) {
             // GuiInventory: the player, turned towards the mouse
@@ -1089,6 +1099,7 @@ mod tests {
             mouse: (left + slot.x + 8, top + slot.y + 8),
             age: 0.0,
             ench: None,
+            horse: None,
         }
     }
 

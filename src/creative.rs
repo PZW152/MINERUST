@@ -447,6 +447,7 @@ impl Creative {
             mouse,
             age,
             ench: None,
+            horse: None,
         }
     }
 
@@ -699,6 +700,7 @@ impl Creative {
         let shown = self.shown(view);
         let f = Frame {
             ench: None,
+            horse: None,
             view: &shown,
             layout: Some(&layout),
             w: dims.0,
