@@ -9,7 +9,8 @@
 
 ## 2026-11-30
 
-- Glass bottles fill with water from a river, sea or any water block (ItemGlassBottle.onItemRightClick; only cauldrons filled them), the water staying
+- A chest, furnace, dispenser, dropper, hopper or brewing stand blown up by TNT or a creeper spills what it held (it was lost with the block), a jukebox its record; broken by hand or blown up, their stacks fly out in pieces of 10 to 30 with a little upward throw, as BlockChest.breakBlock does (they dropped whole, like a mined block)
+- `5f39f6a` - Glass bottles fill with water from a river, sea or any water block (ItemGlassBottle.onItemRightClick; only cauldrons filled them), the water staying
 - `284bfec` - Blazes run on the ported EntityCreature AI: they only fire at a player they can see (they shot through walls), stand off and strafe while firing (hasAttacked), and their shots sound at volume 2 instead of the ghast's 10
 - `284bfec` - Endermen leave a player with a pumpkin on the head alone when looked at (EntityEnderman.shouldAttackPlayer), and teleport without the trail of portal particles vanilla never shows (its server-side spawnParticle draws nothing); squids far from the player stop swimming (EntitySquid.updateEntityActionState, entityAge over 100)
 

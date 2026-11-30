@@ -287,6 +287,9 @@ pub struct Play {
     pub pitch: f32,
     /// `EntityPlayer.rand`
     pub prand: JavaRandom,
+    /// The containers' own `new Random()` (`BlockChest.rand`,
+    /// `BlockFurnace.random`...) that scatters their contents.
+    pub spill_rand: JavaRandom,
     pub tiles: BTreeMap<Pos, Tile>,
     /// The container slots last seen, to tell when a container changed
     /// (`TileEntity.markDirty` -> `World.func_147453_f`).
@@ -583,6 +586,7 @@ impl Play {
             collected: Vec::new(),
             alive: true,
             prand: JavaRandom::new(0x706C6179),
+            spill_rand: JavaRandom::new(0x7370696C),
             tiles: BTreeMap::new(),
             slot_snap: Default::default(),
             player: ([0.0; 3], 0.0),
@@ -842,6 +846,43 @@ impl Play {
         self.throw_with(s, false, r);
     }
 
+    /// `BlockChest.breakBlock` (and the furnace's, dispenser's, hopper's
+    /// and brewing stand's): a spot in the block for each slot, then
+    /// pieces of 10 to 30 thrown up from it.
+    pub fn spill_at_block(&mut self, mut s: Stack, p: Pos) {
+        let r = &mut self.spill_rand;
+        let off = [
+            r.next_float() * 0.8 + 0.1,
+            r.next_float() * 0.8 + 0.1,
+            r.next_float() * 0.8 + 0.1,
+        ];
+        let mut pieces = Vec::new();
+        while s.count > 0 {
+            let n = (r.next_int_n(21) + 10).min(s.count as i32);
+            s.count -= n as u32;
+            let mut piece = s;
+            piece.count = n as u32;
+            let m = [
+                (r.next_gaussian() as f32 * 0.05) as f64,
+                (r.next_gaussian() as f32 * 0.05 + 0.2) as f64,
+                (r.next_gaussian() as f32 * 0.05) as f64,
+            ];
+            pieces.push((piece, m));
+        }
+        for (piece, m) in pieces {
+            let id = self.next_item;
+            self.next_item += 1;
+            let pos = [
+                p[0] as f64 + off[0] as f64,
+                p[1] as f64 + off[1] as f64,
+                p[2] as f64 + off[2] as f64,
+            ];
+            let mut e = ItemEntity::new(id, piece, pos);
+            e.e.motion = m;
+            self.spawn(e);
+        }
+    }
+
     pub fn drop_at_block(&mut self, s: Stack, p: Pos, r: &mut JavaRandom) {
         let id = self.next_item;
         self.next_item += 1;
@@ -906,6 +947,77 @@ impl Play {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// `breakBlock` of a block with a tile entity: the tile goes, its
+    /// contents drop.
+    fn drop_tile(&mut self, w: &mut ServerWorld, p: Pos) {
+        if let Some(t) = self.tiles.remove(&p) {
+            let spill = !matches!(t, Tile::Skull { .. });
+            let slots: Vec<Option<Stack>> = match t {
+                Tile::Furnace { slots, .. } => slots.to_vec(),
+                Tile::Chest { slots } => slots.to_vec(),
+                Tile::Dispenser { slots, .. } => slots.to_vec(),
+                Tile::Hopper { slots, .. } => slots.to_vec(),
+                Tile::Brewing { slots, .. } => slots.to_vec(),
+                // BlockBeacon keeps no drops of its payment
+                Tile::Beacon { .. } => Vec::new(),
+                // BlockSkull.getDrops: the head of its kind (not after a
+                // creative player's hit, onBlockHarvested's bit 8)
+                Tile::Skull { kind, .. } => {
+                    if self.mode == GameMode::Creative {
+                        Vec::new()
+                    } else {
+                        vec![Some(Stack::new(397, kind, 1))]
+                    }
+                }
+                Tile::Spawner { .. }
+                | Tile::FlowerPot { .. }
+                | Tile::Sign { .. }
+                | Tile::Comparator { .. }
+                | Tile::Daylight
+                | Tile::Jukebox { .. } => Vec::new(),
+            };
+            for s in slots.into_iter().flatten() {
+                if spill {
+                    self.spill_at_block(s, p);
+                } else {
+                    let mut rnd = std::mem::replace(&mut w.rand, JavaRandom::new(0));
+                    self.drop_at_block(s, p, &mut rnd);
+                    w.rand = rnd;
+                }
+            }
+            if self.open != Open::None && self.open != Open::Inventory {
+                self.open = Open::None;
+                self.inv_dirty = true;
+            }
+        }
+    }
+
+    /// Containers and jukeboxes broken by something else than digging
+    /// (explosions, commands) spill their contents as `breakBlock` does;
+    /// a furnace that lit or went out keeps them.
+    pub fn spill_broken(&mut self, w: &mut ServerWorld) {
+        for p in std::mem::take(&mut w.broken_containers) {
+            let id = w.peek_block(p[0], p[1], p[2]);
+            let kept = match self.tiles.get(&p) {
+                Some(Tile::Chest { .. }) => block::is_chest(id),
+                Some(Tile::Furnace { .. }) => matches!(id, block::FURNACE | block::LIT_FURNACE),
+                Some(Tile::Dispenser { .. }) => matches!(id, block::DISPENSER | block::DROPPER),
+                Some(Tile::Hopper { .. }) => id == block::HOPPER,
+                Some(Tile::Brewing { .. }) => id == block::BREWING_STAND,
+                Some(Tile::Jukebox { .. }) => id == block::JUKEBOX,
+                _ => true,
+            };
+            if kept {
+                continue;
+            }
+            if matches!(self.tiles.get(&p), Some(Tile::Jukebox { .. })) {
+                // BlockJukebox.breakBlock: removeRecord
+                self.eject_record(w, p);
+            }
+            self.drop_tile(w, p);
         }
     }
 
@@ -977,41 +1089,7 @@ impl Play {
             }
         }
         // Container contents spill out.
-        if let Some(t) = self.tiles.remove(&p) {
-            let slots: Vec<Option<Stack>> = match t {
-                Tile::Furnace { slots, .. } => slots.to_vec(),
-                Tile::Chest { slots } => slots.to_vec(),
-                Tile::Dispenser { slots, .. } => slots.to_vec(),
-                Tile::Hopper { slots, .. } => slots.to_vec(),
-                Tile::Brewing { slots, .. } => slots.to_vec(),
-                // BlockBeacon keeps no drops of its payment
-                Tile::Beacon { .. } => Vec::new(),
-                // BlockSkull.getDrops: the head of its kind (not after a
-                // creative player's hit, onBlockHarvested's bit 8)
-                Tile::Skull { kind, .. } => {
-                    if self.mode == GameMode::Creative {
-                        Vec::new()
-                    } else {
-                        vec![Some(Stack::new(397, kind, 1))]
-                    }
-                }
-                Tile::Spawner { .. }
-                | Tile::FlowerPot { .. }
-                | Tile::Sign { .. }
-                | Tile::Comparator { .. }
-                | Tile::Daylight
-                | Tile::Jukebox { .. } => Vec::new(),
-            };
-            for s in slots.into_iter().flatten() {
-                let mut rnd = std::mem::replace(&mut w.rand, JavaRandom::new(0));
-                self.drop_at_block(s, p, &mut rnd);
-                w.rand = rnd;
-            }
-            if self.open != Open::None && self.open != Open::Inventory {
-                self.open = Open::None;
-                self.inv_dirty = true;
-            }
-        }
+        self.drop_tile(w, p);
         // The upper half of a double plant goes with the lower one.
         if id == block::DOUBLE_PLANT
             && meta & 8 != 0
@@ -2728,6 +2806,7 @@ impl Play {
 
     /// Items, furnaces and pickup for one tick.
     pub fn tick(&mut self, w: &mut ServerWorld) {
+        self.spill_broken(w);
         // TileEntityHopper.updateEntity
         self.tick_hoppers(w);
         self.sync_comparators(w);

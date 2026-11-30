@@ -612,6 +612,10 @@ pub struct ServerWorld {
     pub particles: Vec<(&'static str, [f64; 3], [f64; 3])>,
     /// Bounding boxes of the entities this tick (pressure plates, tripwire).
     pub occupants: Vec<super::redstone::Occupant>,
+    /// Containers and jukeboxes something other than the player's digging
+    /// replaced (explosions, commands): their `breakBlock` spills what
+    /// they hold (`Play::spill_broken`).
+    pub broken_containers: Vec<[i32; 3]>,
     /// `TileEntityComparator.outputSignal` by position.
     pub comparators: std::collections::BTreeMap<[i32; 3], i32>,
     /// `TileEntityDaylightDetector` positions.
@@ -688,6 +692,7 @@ impl ServerWorld {
             pushes: Vec::new(),
             particles: Vec::new(),
             occupants: Vec::new(),
+            broken_containers: Vec::new(),
             comparators: Default::default(),
             daylight_detectors: Default::default(),
             chest_users: Default::default(),
@@ -2078,6 +2083,20 @@ impl ServerWorld {
         if old == block::NOTEBLOCK {
             self.note_powered.remove(&(x, y, z));
             self.note_pitch.remove(&(x, y, z));
+        }
+        if matches!(
+            old,
+            block::CHEST
+                | block::TRAPPED_CHEST
+                | block::FURNACE
+                | block::LIT_FURNACE
+                | block::DISPENSER
+                | block::DROPPER
+                | block::HOPPER
+                | block::BREWING_STAND
+                | block::JUKEBOX
+        ) {
+            self.broken_containers.push([x, y, z]);
         }
         let (r, only_unset) = match old {
             block::LEAVES | block::LEAVES2 => (1, false),

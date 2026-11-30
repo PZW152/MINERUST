@@ -55,7 +55,7 @@ AI：
 - [ ] 放置規則：其餘需要 `canPlaceBlockOnSide` 檢查的方塊（需確認；頭顱、可可、終界門框的朝向已核對過）
 - [ ] 掉落的其餘路徑改走 `drops.rs`：`harvestBlock` 的覆寫（剪刀剪樹葉／草／藤蔓、冰、雪片，`play.rs` 約 737、752 行）
 - [ ] `item::has_subtypes` 改用原版 `getHasSubtypes` 的表（目前用 `max_damage == 0` 近似）
-- [ ] 方塊破壞時容器內容物的散落方式（需確認）
+- [ ] 方塊被爆炸或指令移除時的其餘 `breakBlock`：花盆裡的植物、頭顱（容器與唱片機已完成）
 - [ ] 雙層植物上半燒掉時的掉落行為放到 `--vanilla-parity` 開關後（BUG_AUDIT MC-29512）
 - [ ] 方塊屬性表（硬度、爆炸抗性）由 `Block.registerBlocks` 生成
 

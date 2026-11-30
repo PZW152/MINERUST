@@ -11405,4 +11405,48 @@ mod tests {
         sim.step(&[Command::UseAir], &mut Vec::new());
         assert_eq!(sim.play.inv.main[sel].map(|s| (s.id, s.meta)), Some((373, 0)));
     }
+
+    /// BlockChest.breakBlock: a chest broken by hand or by TNT throws its
+    /// stacks out in pieces of 10 to 30.
+    #[test]
+    fn broken_chests_spill_in_pieces() {
+        for tnt in [false, true] {
+            let (mut sim, x, y, z) = redstone_sim();
+            let ch = [x + 5, y + 1, z + 5];
+            sim.world.set_block(ch[0], ch[1], ch[2], block::CHEST, 2, 3);
+            let mut slots = [None; 27];
+            slots[0] = Some(crate::item::Stack::new(264, 0, 64));
+            sim.play.tiles.insert(ch, crate::play::Tile::Chest { slots });
+            let before = sim.play.items.len();
+            if tnt {
+                sim.world.set_block(x + 6, y + 1, z + 5, block::TNT, 0, 3);
+                sim.world.set_block(x + 7, y + 1, z + 5, block::REDSTONE_BLOCK, 0, 3);
+                steps(&mut sim, 1);
+                // the fuse is 80 ticks
+                for _ in 0..90 {
+                    steps(&mut sim, 1);
+                    if sim.world.block(ch[0], ch[1], ch[2]) != block::CHEST {
+                        break;
+                    }
+                }
+                steps(&mut sim, 1);
+            } else {
+                sim.play.mode = GameMode::Survival;
+                let w = &mut sim.world;
+                sim.play.dig(w, ch);
+            }
+            assert_ne!(sim.world.block(ch[0], ch[1], ch[2]), block::CHEST);
+            let cobble: Vec<u32> = sim.play.items[before..]
+                .iter()
+                .filter(|i| i.stack.id == 264)
+                .map(|i| i.stack.count)
+                .collect();
+            assert!(cobble.len() >= 3, "tnt {tnt}: {cobble:?}");
+            assert!(cobble.iter().all(|&c| (1..=30).contains(&c)), "{cobble:?}");
+            if !tnt {
+                assert_eq!(cobble.iter().sum::<u32>(), 64);
+            }
+            assert!(sim.play.tiles.get(&ch).is_none(), "the tile is gone");
+        }
+    }
 }
