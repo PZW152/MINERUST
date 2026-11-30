@@ -11149,4 +11149,51 @@ mod tests {
         // on the step (1.5 up) for good, not pushed up and falling back
         assert!(ys[30..].iter().all(|&v| (v - 1.625).abs() < 1e-6), "{:?}", &ys[30..]);
     }
+
+    /// A village by a hall of ten doors in the given biome, by day: how
+    /// many times the doors sound in 1500 ticks.
+    fn daytime_door_sounds(biome: u8) -> usize {
+        use crate::entity::mob::Kind;
+        let (mut sim, x, y, z) = redstone_sim();
+        arena(&mut sim, x, y, z);
+        crate::gamerules::set("doMobSpawning", "false");
+        for cx in (x >> 4) - 2..=(x >> 4) + 2 {
+            for cz in (z >> 4) - 2..=(z >> 4) + 2 {
+                std::sync::Arc::make_mut(&mut sim.world.chunk(cx, cz).data).biomes = [biome; 256];
+            }
+        }
+        for dz in 0..12 {
+            for dx in 7..14 {
+                sim.world.set_block(x + dx, y + 3, z + dz, block::STONE, 0, 3);
+            }
+        }
+        for dz in 0..10 {
+            sim.world.set_block(x + 6, y + 1, z + dz, block::WOODEN_DOOR, 0, 2);
+            sim.world.set_block(x + 6, y + 2, z + dz, block::WOODEN_DOOR, 8, 2);
+        }
+        let feet = [x as f64 - 1.5, (y + 1) as f64, z as f64 + 12.5];
+        let mut r = JavaRandom::new(5);
+        for i in 0..3 {
+            sim.mobs.spawn(Kind::Villager, [x as f64 + 2.5, (y + 1) as f64, z as f64 + 2.5 + i as f64 * 3.0], 0.0, &mut r);
+        }
+        let mut n = 0;
+        for _ in 0..1500 {
+            let mut ev = Vec::new();
+            sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
+            for e in &ev {
+                if let Event::Sounds(v) = e {
+                    n += v.iter().filter(|s| s.0.contains("door")).count();
+                }
+            }
+        }
+        n
+    }
+
+    /// EntityAIMoveIndoors by day: villagers in a biome without rain stay
+    /// out like the ones in the plains (vanilla sends them to the doors).
+    #[test]
+    fn desert_villagers_stay_out_by_day() {
+        assert_eq!(daytime_door_sounds(1), 0, "plains");
+        assert_eq!(daytime_door_sounds(2), 0, "desert");
+    }
 }

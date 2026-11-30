@@ -114,7 +114,16 @@ impl Vil {
                     let b = cx.w.biome(p[0], p[2]);
                     !b.enable_snow && b.enable_rain
                 };
-                if !((!cx.day || cx.w.raining || !lightning) && cx.w.dim == 0) {
+                // Vanilla goes in whenever the biome cannot have lightning,
+                // so in deserts, savannas and snowy biomes villagers run
+                // to a door and back all day. Fixed: by night, or while it
+                // rains here.
+                let go_in = if crate::compat::fixed() {
+                    !cx.day || cx.w.raining && lightning
+                } else {
+                    !cx.day || cx.w.raining || !lightning
+                };
+                if !(go_in && cx.w.dim == 0) {
                     return false;
                 }
                 if m.rand.next_int_n(50) != 0 {
