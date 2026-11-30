@@ -3814,7 +3814,6 @@ impl Mobs {
                 self.list.push(c);
                 continue;
             }
-            c.persistent = true;
             self.list.push(c);
         }
         self.fireballs.extend(balls);

@@ -2464,6 +2464,8 @@ impl Sim {
             play.add_gen_tile(t);
         }
         let mut rnd = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
+        // spawned as vanilla does, without persistence (only picking up an
+        // item and a name tag make a mob persistent)
         for e in std::mem::take(&mut self.world.gen_entities) {
             use crate::world::server::GenEntity;
             match e {
@@ -2473,7 +2475,6 @@ impl Sim {
                             .spawn(crate::entity::mob::Kind::Villager, pos, 0.0, &mut rnd);
                     if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == id) {
                         m.variant = profession;
-                        m.persistent = true;
                     }
                 }
                 GenEntity::Witch { pos } => {
@@ -2481,7 +2482,6 @@ impl Sim {
                         .mobs
                         .spawn(crate::entity::mob::Kind::Witch, pos, 0.0, &mut rnd);
                     if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == id) {
-                        m.persistent = true;
                     }
                 }
                 GenEntity::Dragon { pos, yaw } => {
@@ -2507,13 +2507,11 @@ impl Sim {
                         .spawn_in(&mut self.world, kind, pos, 0.0, &mut rnd);
                     if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == id) {
                         m.variant = variant;
-                        m.persistent = true;
                     }
                 }
                 GenEntity::Animal { kind, pos, yaw } => {
                     let id = self.mobs.spawn(kind, pos, yaw, &mut rnd);
                     if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == id) {
-                        m.persistent = true;
                     }
                 }
                 other => play.add_gen_entity(other, &mut rnd),
@@ -5511,7 +5509,6 @@ impl Sim {
                 m.yaw = yaw;
                 m.body_yaw = yaw;
                 m.head_yaw = yaw;
-                m.persistent = true;
                 m.wither_ignite();
             }
             if self.stats_file.trigger_achievement("achievement.spawnWither") {
@@ -11276,5 +11273,29 @@ mod tests {
             }
         }
         assert!(sprinted && seen);
+    }
+
+    /// Only picking up an item or a name tag makes a mob persistent:
+    /// a portal's zombie pigman despawns far from the player, a world
+    /// generated cow does not (EntityAnimal.canDespawn) but is not
+    /// persistent either.
+    #[test]
+    fn generated_mobs_are_not_persistent() {
+        use crate::entity::mob::Kind;
+        use crate::world::server::GenEntity;
+        let (mut sim, x, y, z) = redstone_sim();
+        let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        let near = [x as f64 + 3.5, (y + 1) as f64, z as f64 + 3.5];
+        let far = [x as f64 + 3.5, (y - 140) as f64, z as f64 + 3.5];
+        sim.world.gen_entities.push(GenEntity::Mob { kind: Kind::PigZombie, pos: near, variant: 0 });
+        sim.world.gen_entities.push(GenEntity::Mob { kind: Kind::PigZombie, pos: far, variant: 0 });
+        sim.world.gen_entities.push(GenEntity::Animal { kind: Kind::Cow, pos: far, yaw: 0.0 });
+        let mut ev = Vec::new();
+        sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
+        let pigs: Vec<f64> = sim.mobs.list.iter().filter(|m| m.kind == Kind::PigZombie).map(|m| m.pos[1]).collect();
+        assert!(pigs.iter().any(|&p| p > (y - 10) as f64), "the near one stays");
+        assert!(!pigs.iter().any(|&p| p < (y - 100) as f64), "the far one despawned");
+        let cow = sim.mobs.list.iter().find(|m| m.kind == Kind::Cow && m.pos[1] < (y - 100) as f64);
+        assert!(cow.is_some_and(|c| !c.persistent));
     }
 }
