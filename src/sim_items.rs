@@ -68,6 +68,37 @@ impl Sim {
         ray_trace_blocks(&self.world, a, b, liquids, !liquids, false)
     }
 
+    /// `ItemGlassBottle.onItemRightClick`: filled from any water block
+    /// (sources and flowing water alike), the water left as it is.
+    pub(super) fn use_glass_bottle(&mut self, held: Stack) {
+        let Some(h) = self.item_ray(true) else {
+            return;
+        };
+        if block::material(self.world.block(h.x, h.y, h.z)) != block::Material::Water {
+            return;
+        }
+        let sel = self.play.inv.selected;
+        let mut s = held;
+        s.count -= 1;
+        let water = Stack::new(373, 0, 1);
+        if s.count <= 0 {
+            self.play.inv.main[sel] = Some(water);
+        } else {
+            // ItemInWorldManager.tryUseItem puts a creative player's count back
+            if self.play.mode == GameMode::Creative {
+                s.count = held.count;
+            }
+            self.play.inv.main[sel] = Some(s);
+            let mut f = water;
+            if !self.play.inv.add_stack(&mut f, false) || f.count > 0 {
+                let mut r = std::mem::replace(&mut self.play.prand, JavaRandom::new(0));
+                self.play.throw_with(water, false, &mut r);
+                self.play.prand = r;
+            }
+        }
+        self.play.inv_dirty = true;
+    }
+
     /// `ItemBucket.onItemRightClick`
     pub(super) fn use_bucket(&mut self, held: Stack) {
         let empty = held.id == BUCKET;

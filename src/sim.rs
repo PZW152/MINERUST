@@ -3158,6 +3158,11 @@ impl Sim {
             self.use_bucket(held);
             return;
         }
+        // ItemGlassBottle
+        if held.id == 374 {
+            self.use_glass_bottle(held);
+            return;
+        }
         // ItemMonsterPlacer
         if held.id == items::SPAWN_EGG {
             self.use_egg_air(held);
@@ -11377,5 +11382,27 @@ mod tests {
                 assert!(shots >= 3, "{shots}");
             }
         }
+    }
+
+    /// ItemGlassBottle.onItemRightClick: a bottle fills from water in the
+    /// world and the water stays; the rest of the stack is kept.
+    #[test]
+    fn glass_bottles_fill_from_water() {
+        let (mut sim, x, y, z) = redstone_sim();
+        sim.play.mode = GameMode::Survival;
+        sim.world.set_block(x + 2, y - 1, z, block::WATER, 0, 3);
+        let feet = [x as f64 + 0.5, y as f64, z as f64 + 0.5];
+        let look = [-90.0f32, 40.0];
+        let sel = sim.play.inv.selected;
+        sim.play.inv.main[sel] = Some(crate::item::Stack::new(374, 0, 2));
+        for _ in 0..2 {
+            sim.step(&[Command::Player(feet, look, false)], &mut Vec::new());
+        }
+        sim.step(&[Command::UseAir], &mut Vec::new());
+        assert_eq!(sim.play.inv.main[sel].map(|s| (s.id, s.count)), Some((374, 1)));
+        assert!(sim.play.inv.main.iter().flatten().any(|s| s.id == 373 && s.meta == 0));
+        assert_eq!(sim.world.block(x + 2, y - 1, z), block::WATER, "the water stays");
+        sim.step(&[Command::UseAir], &mut Vec::new());
+        assert_eq!(sim.play.inv.main[sel].map(|s| (s.id, s.meta)), Some((373, 0)));
     }
 }

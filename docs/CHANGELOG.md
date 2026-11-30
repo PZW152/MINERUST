@@ -9,8 +9,9 @@
 
 ## 2026-11-30
 
-- Blazes run on the ported EntityCreature AI: they only fire at a player they can see (they shot through walls), stand off and strafe while firing (hasAttacked), and their shots sound at volume 2 instead of the ghast's 10
-- Endermen leave a player with a pumpkin on the head alone when looked at (EntityEnderman.shouldAttackPlayer), and teleport without the trail of portal particles vanilla never shows (its server-side spawnParticle draws nothing); squids far from the player stop swimming (EntitySquid.updateEntityActionState, entityAge over 100)
+- Glass bottles fill with water from a river, sea or any water block (ItemGlassBottle.onItemRightClick; only cauldrons filled them), the water staying
+- `284bfec` - Blazes run on the ported EntityCreature AI: they only fire at a player they can see (they shot through walls), stand off and strafe while firing (hasAttacked), and their shots sound at volume 2 instead of the ghast's 10
+- `284bfec` - Endermen leave a player with a pumpkin on the head alone when looked at (EntityEnderman.shouldAttackPlayer), and teleport without the trail of portal particles vanilla never shows (its server-side spawnParticle draws nothing); squids far from the player stop swimming (EntitySquid.updateEntityActionState, entityAge over 100)
 
 ## 2026-11-29
 
