@@ -390,7 +390,7 @@ pub struct Mob {
     pub prev_swing: f32,
     swing_ticks: i32,
     is_swinging: bool,
-    age: i32,
+    pub age: i32,
     jump_ticks: i32,
     jumping: bool,
     move_forward: f32,
@@ -580,6 +580,9 @@ pub struct Mob {
     /// Sheep `sheepTimer` (head down while eating).
     pub eat_timer: i32,
     pub dead: bool,
+    /// `despawnEntity` rolled the 1-in-800 chance this tick while more
+    /// than 32 blocks from the player (removed if it `canDespawn`).
+    despawn_roll: bool,
     /// Slime `squishFactor`, `squishAmount` and `slimeJumpDelay`.
     pub squish: f32,
     pub prev_squish: f32,
@@ -1029,6 +1032,7 @@ impl Mob {
             egg_timer: 0,
             eat_timer: 0,
             dead: false,
+            despawn_roll: false,
             squish: 0.0,
             prev_squish: 0.0,
             squish_amount: 0.0,
@@ -4741,31 +4745,35 @@ impl Mobs {
     }
 
     /// Removes mobs that may despawn when far away (`despawnEntity`).
+    /// The removals of `EntityLiving.despawnEntity` (setDead), each tick:
+    /// a mob that `canDespawn` goes when the player is over 128 blocks
+    /// away, or on the 1-in-800 roll beyond 32 blocks.
     pub fn despawn(&mut self, player: [f64; 3]) {
-        let rand = &mut self.rand;
+        let ridden: std::collections::HashSet<u32> =
+            self.list.iter().filter_map(|m| m.mount).collect();
         self.list.retain_mut(|m| {
-            // EntityZombie.canDespawn: not while converting
-            if m.persistent
-                || m.conversion >= 0
-                || matches!(m.kind, Kind::EnderDragon | Kind::EnderCrystal)
-                || m.kind.animal()
-                || m.kind == Kind::Villager
-                || matches!(m.kind, Kind::IronGolem | Kind::SnowGolem)
-                || m.tamed
-            {
+            if m.persistent || m.dead {
+                return true;
+            }
+            // canDespawn
+            let can = match m.kind {
+                Kind::EnderDragon | Kind::EnderCrystal => false,
+                // EntityZombie: not while converting
+                Kind::Zombie => m.conversion < 0,
+                // EntityChicken: a jockey's chicken once its rider is gone
+                Kind::Chicken => m.chicken_jockey && !ridden.contains(&m.id) && !m.ridden_by_player,
+                // EntityWolf / EntityOcelot
+                Kind::Wolf | Kind::Ocelot => !m.tamed && m.ticks > 2400,
+                // EntityAnimal, EntityVillager, EntityGolem
+                k if k.animal() => false,
+                Kind::Villager | Kind::IronGolem | Kind::SnowGolem => false,
+                _ => true,
+            };
+            if !can {
                 return true;
             }
             let d = m.dist2(player);
-            if d > 16384.0 {
-                return false;
-            }
-            if m.age > 600 && rand.next_int_n(800) == 0 && d > 1024.0 {
-                return false;
-            }
-            if d < 1024.0 {
-                m.age = 0;
-            }
-            true
+            !(d > 16384.0 || m.despawn_roll)
         });
     }
 
@@ -5556,6 +5564,21 @@ fn tick_mob(
     m.prev_wing = m.wing;
     m.ticks += 1;
     m.age += 1;
+    // EntityLiving.despawnEntity, after updateAITasks' ++entityAge: the
+    // age stays 0 while the player is within 32 blocks, for every mob
+    // (EntityAIWander only starts below 100); the removal itself, which
+    // needs canDespawn, is Mobs::despawn's
+    m.despawn_roll = false;
+    if m.persistent {
+        m.age = 0;
+    } else {
+        let d = m.dist2(player.feet);
+        if m.age > 600 && m.rand.next_int_n(800) == 0 && d > 1024.0 {
+            m.despawn_roll = true;
+        } else if d < 1024.0 {
+            m.age = 0;
+        }
+    }
     // Entity.onEntityUpdate / EntityLivingBase.onEntityUpdate
     m.entity_update(w, out);
     drain_moves(m, w, out);

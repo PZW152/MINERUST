@@ -836,6 +836,9 @@ struct App {
     shift: bool,
     ctrl: bool,
     shot_taken: Option<Instant>,
+    /// `MINERUST_SHOT_BURST=n`: n more screenshots 0.1 s apart after the
+    /// first (`<name>_1.png` ...), to see motion.
+    shots_burst: u32,
     error: Option<String>,
     atlas: Option<Arc<render::atlas::Atlas>>,
 }
@@ -1528,7 +1531,19 @@ impl ApplicationHandler for App {
                             g.screenshot = Some(path.clone());
                             self.shot_taken = Some(Instant::now());
                         } else if let Some(t) = self.shot_taken {
-                            if t.elapsed().as_secs_f64() > 0.5 {
+                            let burst: u32 = std::env::var("MINERUST_SHOT_BURST")
+                                .ok()
+                                .and_then(|v| v.parse().ok())
+                                .unwrap_or(0);
+                            if self.shots_burst < burst
+                                && t.elapsed().as_secs_f64() >= 0.1 * (self.shots_burst + 1) as f64
+                            {
+                                self.shots_burst += 1;
+                                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("shot");
+                                g.screenshot = Some(path.with_file_name(format!("{stem}_{}.png", self.shots_burst)));
+                            } else if self.shots_burst >= burst
+                                && t.elapsed().as_secs_f64() > 0.5 + 0.1 * burst as f64
+                            {
                                 g.shutdown();
                                 self.game = None;
                                 el.exit();
@@ -1680,6 +1695,7 @@ fn main() {
         shift: false,
         ctrl: false,
         shot_taken: None,
+        shots_burst: 0,
         error: None,
     };
     let _ = el.run_app(&mut app);

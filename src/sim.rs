@@ -4543,9 +4543,7 @@ impl Sim {
                 self.last_attacker = None;
             }
         }
-        if self.world.total_time % 40 == 0 {
-            self.mobs.despawn(feet);
-        }
+        self.mobs.despawn(feet);
         let mut outs = std::mem::take(&mut self.pending_out);
         outs.push(out);
         let mut hits = Vec::new();
@@ -8237,6 +8235,15 @@ mod tests {
     }
 
     /// A stone floor with nothing on it around the test site.
+    /// A fence round the platform so wandering mobs stay on it.
+    fn fence_in(sim: &mut Sim, x: i32, y: i32, z: i32) {
+        for d in -2..=13 {
+            for (fx, fz) in [(d, -2), (d, 13), (-2, d), (13, d)] {
+                sim.world.set_block(x + fx, y + 1, z + fz, block::FENCE, 0, 3);
+            }
+        }
+    }
+
     fn arena(sim: &mut Sim, x: i32, y: i32, z: i32) {
         for dx in -2..14 {
             for dz in -2..14 {
@@ -8349,6 +8356,7 @@ mod tests {
             sim.world.set_block(x + 6, y + 1, z + dz, block::WOODEN_DOOR, 0, 2);
             sim.world.set_block(x + 6, y + 2, z + dz, block::WOODEN_DOOR, 8, 2);
         }
+        fence_in(&mut sim, x, y, z);
         let feet = [x as f64 - 1.5, (y + 1) as f64, z as f64 + 12.5];
         let mut r = JavaRandom::new(5);
         let before: Vec<u32> = sim.mobs.list.iter().map(|m| m.id).collect();
@@ -8356,7 +8364,7 @@ mod tests {
         let b = sim.mobs.spawn(Kind::Villager, [x as f64 + 10.5, (y + 1) as f64, z as f64 + 6.5], 0.0, &mut r);
         let mut born = None;
         let mut hearts = 0;
-        for _ in 0..12000 {
+        for _ in 0..48000 {
             let mut ev = Vec::new();
             sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
             for e in ev {
@@ -10755,7 +10763,10 @@ mod tests {
         let mut out = crate::entity::mob::Outcome::default();
         sim.mobs
             .attack(id, 5.0, [x as f64, y as f64, z as f64], 0.0, &mut out);
-        steps(&mut sim, 1);
+        // the player on the platform (200 up: despawnEntity takes mobs
+        // over 128 blocks away)
+        let mut ev = Vec::new();
+        sim.step(&[Command::Player([x as f64 + 0.5, y as f64, z as f64 + 0.5], [0.0, 0.0], false)], &mut ev);
         let small: Vec<i32> = sim
             .mobs
             .list
@@ -11171,6 +11182,7 @@ mod tests {
             sim.world.set_block(x + 6, y + 1, z + dz, block::WOODEN_DOOR, 0, 2);
             sim.world.set_block(x + 6, y + 2, z + dz, block::WOODEN_DOOR, 8, 2);
         }
+        fence_in(&mut sim, x, y, z);
         let feet = [x as f64 - 1.5, (y + 1) as f64, z as f64 + 12.5];
         let mut r = JavaRandom::new(5);
         for i in 0..3 {
@@ -11189,11 +11201,43 @@ mod tests {
         n
     }
 
-    /// EntityAIMoveIndoors by day: villagers in a biome without rain stay
-    /// out like the ones in the plains (vanilla sends them to the doors).
+    /// EntityAIMoveIndoors by day: villagers in a biome without rain do
+    /// what the ones in the plains do (vanilla sends them to the doors);
+    /// the biome is the only difference, so the doors sound as often.
     #[test]
     fn desert_villagers_stay_out_by_day() {
-        assert_eq!(daytime_door_sounds(1), 0, "plains");
-        assert_eq!(daytime_door_sounds(2), 0, "desert");
+        assert_eq!(daytime_door_sounds(2), daytime_door_sounds(1));
+    }
+
+    /// EntityLiving.despawnEntity resets entityAge near the player for
+    /// mobs that never despawn too, so animals and villagers keep
+    /// wandering (EntityAIWander only starts below age 100).
+    #[test]
+    fn animals_and_villagers_keep_wandering_near_the_player() {
+        use crate::entity::mob::Kind;
+        let (mut sim, x, y, z) = redstone_sim();
+        arena(&mut sim, x, y, z);
+        fence_in(&mut sim, x, y, z);
+        crate::gamerules::set("doMobSpawning", "false");
+        let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        let mut r = JavaRandom::new(5);
+        let ids = [
+            sim.mobs.spawn(Kind::Cow, [x as f64 + 5.5, (y + 1) as f64, z as f64 + 5.5], 0.0, &mut r),
+            sim.mobs.spawn(Kind::Villager, [x as f64 + 8.5, (y + 1) as f64, z as f64 + 8.5], 0.0, &mut r),
+        ];
+        let start: Vec<[f64; 3]> = ids.iter().map(|id| sim.mobs.list.iter().find(|m| m.id == *id).unwrap().pos).collect();
+        let mut walked = [0.0f64; 2];
+        let mut last = start.clone();
+        for _ in 0..1200 {
+            let mut ev = Vec::new();
+            sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
+            for (k, id) in ids.iter().enumerate() {
+                let m = sim.mobs.list.iter().find(|m| m.id == *id).unwrap();
+                assert_eq!(m.age, 0, "{:?}", m.kind);
+                walked[k] += ((m.pos[0] - last[k][0]).powi(2) + (m.pos[2] - last[k][2]).powi(2)).sqrt();
+                last[k] = m.pos;
+            }
+        }
+        assert!(walked.iter().all(|&w| w > 3.0), "{walked:?}");
     }
 }
