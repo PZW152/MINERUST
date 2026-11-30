@@ -614,6 +614,10 @@ pub struct Mob {
     /// `ridingEntity`: the minecart it sits in.
     pub riding: Option<u32>,
     pub sitting: bool,
+    /// Entity flags 1 and 3 (`isSneaking`, `isSprinting`): set by
+    /// `EntityOcelot.updateAITick` from the move helper's speed.
+    pub sneaking: bool,
+    pub sprinting: bool,
     /// Iron golem arm swing timer; built by the player.
     pub attack_timer: i32,
     pub player_made: bool,
@@ -843,6 +847,18 @@ fn approach(from: f32, to: f32, max: f32) -> f32 {
 }
 
 impl Mob {
+    /// `EntityLivingBase.setSprinting`: the sprinting speed boost (+30%
+    /// of the total) on the movementSpeed attribute while sprinting.
+    pub fn set_sprinting(&mut self, on: bool) {
+        const SPRINT: u128 = 0x662A6B8D_DA3E_4C1C_8813_96EA6097278D;
+        self.sprinting = on;
+        let a = &mut self.potions.attrs.movement_speed;
+        a.remove(SPRINT);
+        if on {
+            a.apply(super::living::Modifier { uuid: SPRINT, amount: 0.30000001192092896, op: 2 });
+        }
+    }
+
     pub fn new(id: u32, kind: Kind, pos: [f64; 3], yaw: f32, seed: i64) -> Mob {
         let (w, h) = kind.size();
         let hw = w as f64 / 2.0;
@@ -1056,6 +1072,8 @@ impl Mob {
             ridden_by_player: false,
             riding: None,
             sitting: false,
+            sneaking: false,
+            sprinting: false,
             attack_timer: 0,
             player_made: false,
             target_mob: None,

@@ -182,8 +182,9 @@ pub(super) fn wolf(a: &Anim, sitting: bool, angry: bool, tail: f32, tilt: [f32; 
     vec![head, body, l1, l2, l3, l4, tl, mane]
 }
 
-/// `ModelOcelot`, walking (state 1) or sitting (state 3).
-pub(super) fn ocelot(a: &Anim, sitting: bool) -> Vec<Part> {
+/// `ModelOcelot`: `setLivingAnimations` picks the state (0 sneaking,
+/// 1 walking, 2 sprinting, 3 sitting), `setRotationAngles` moves the legs.
+pub(super) fn ocelot(a: &Anim, sitting: bool, sneaking: bool, sprinting: bool) -> Vec<Part> {
     let mut head = Part::new([0.0, 15.0, -9.0])
         .bx(0.0, 0.0, [-2.5, -2.0, -3.0], [5.0, 4.0, 5.0], 0.0)
         .bx(0.0, 24.0, [-1.5, 0.0, -4.0], [3.0, 2.0, 2.0], 0.0)
@@ -199,8 +200,24 @@ pub(super) fn ocelot(a: &Anim, sitting: bool) -> Vec<Part> {
         Part::new([1.2, 13.8, -5.0]).bx(40.0, 0.0, [-1.0, 0.0, 0.0], [2.0, 10.0, 2.0], 0.0);
     let mut fr =
         Part::new([-1.2, 13.8, -5.0]).bx(40.0, 0.0, [-1.0, 0.0, 0.0], [2.0, 10.0, 2.0], 0.0);
+    // setLivingAnimations
     t1.rot[0] = 0.9;
-    if sitting {
+    let state = if sneaking {
+        body.pivot[1] += 1.0;
+        head.pivot[1] += 2.0;
+        t1.pivot[1] += 1.0;
+        t2.pivot[1] += -4.0;
+        t2.pivot[2] += 2.0;
+        t1.rot[0] = PI / 2.0;
+        t2.rot[0] = PI / 2.0;
+        0
+    } else if sprinting {
+        t2.pivot[1] = t1.pivot[1];
+        t2.pivot[2] += 2.0;
+        t1.rot[0] = PI / 2.0;
+        t2.rot[0] = PI / 2.0;
+        2
+    } else if sitting {
         body.rot[0] = PI / 4.0;
         body.pivot[1] += -4.0;
         body.pivot[2] += 5.0;
@@ -220,15 +237,33 @@ pub(super) fn ocelot(a: &Anim, sitting: bool) -> Vec<Part> {
         br.rot[0] = -PI / 2.0;
         bl.pivot = [1.1, 21.0, 1.0];
         br.pivot = [-1.1, 21.0, 1.0];
+        3
     } else {
-        body.rot[0] = PI / 2.0;
-        bl.rot[0] = cos(a.swing * 0.6662) * a.amount;
-        br.rot[0] = cos(a.swing * 0.6662 + PI) * a.amount;
-        fl.rot[0] = cos(a.swing * 0.6662 + PI) * a.amount;
-        fr.rot[0] = cos(a.swing * 0.6662) * a.amount;
-        t2.rot[0] = 1.7278761 + PI / 4.0 * cos(a.swing) * a.amount;
-    }
+        1
+    };
+    // setRotationAngles
     head.rot = [rad(a.head_pitch), rad(a.head_yaw), 0.0];
+    if state != 3 {
+        body.rot[0] = PI / 2.0;
+        let (s, k) = (a.swing, a.amount);
+        if state == 2 {
+            bl.rot[0] = cos(s * 0.6662) * k;
+            br.rot[0] = cos(s * 0.6662 + 0.3) * k;
+            fl.rot[0] = cos(s * 0.6662 + PI + 0.3) * k;
+            fr.rot[0] = cos(s * 0.6662 + PI) * k;
+            t2.rot[0] = 1.7278761 + PI / 10.0 * cos(s) * k;
+        } else {
+            bl.rot[0] = cos(s * 0.6662) * k;
+            br.rot[0] = cos(s * 0.6662 + PI) * k;
+            fl.rot[0] = cos(s * 0.6662 + PI) * k;
+            fr.rot[0] = cos(s * 0.6662) * k;
+            t2.rot[0] = if state == 1 {
+                1.7278761 + PI / 4.0 * cos(s) * k
+            } else {
+                1.7278761 + 0.47123894 * cos(s) * k
+            };
+        }
+    }
     vec![head, body, t1, t2, bl, br, fl, fr]
 }
 
@@ -461,7 +496,7 @@ pub(super) fn parts(m: &MobView, a: &Anim, layer: u8, partial: f32) -> Vec<Part>
                 [interested + shake(0.0), shake(-0.08), shake(-0.16), shake(-0.2)],
             )
         }
-        Kind::Ocelot => ocelot(a, sitting),
+        Kind::Ocelot => ocelot(a, sitting, m.flags & 1024 != 0, m.flags & 2048 != 0),
         Kind::Horse => horse_groups(m, a, partial).into_iter().map(|g| g.1).collect(),
         Kind::IronGolem => {
             let t = if m.attack_timer > 0 {

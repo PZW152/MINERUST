@@ -4682,7 +4682,9 @@ impl Sim {
                     | (m.saddled as u32) << 7
                     | (m.powered as u32) << 8
                     // Entity flag 5 (isInvisible)
-                    | (m.potions.invisible as u32) << 9,
+                    | (m.potions.invisible as u32) << 9
+                    | (m.sneaking as u32) << 10
+                    | (m.sprinting as u32) << 11,
                 carried: [m.carried, m.carried_meta],
                 attack_timer: m.attack_timer,
                 equipment: m.equipment,
@@ -11239,5 +11241,40 @@ mod tests {
             }
         }
         assert!(walked.iter().all(|&w| w > 3.0), "{walked:?}");
+    }
+
+    /// EntityOcelot.updateAITick: a wild ocelot running from the player
+    /// (EntityAIAvoidEntity at 1.33) sprints, 30% faster, and the client
+    /// sees it (ModelOcelot's sprinting pose).
+    #[test]
+    fn wild_ocelots_sprint_away() {
+        use crate::entity::mob::Kind;
+        let (mut sim, x, y, z) = redstone_sim();
+        arena(&mut sim, x, y, z);
+        fence_in(&mut sim, x, y, z);
+        crate::gamerules::set("doMobSpawning", "false");
+        sim.play.mode = GameMode::Survival;
+        let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        let mut r = JavaRandom::new(5);
+        let id = sim.mobs.spawn(Kind::Ocelot, [x as f64 + 3.5, (y + 1) as f64, z as f64 + 3.5], 0.0, &mut r);
+        let mut sprinted = false;
+        let mut seen = false;
+        for _ in 0..200 {
+            let mut ev = Vec::new();
+            sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
+            let m = sim.mobs.list.iter().find(|m| m.id == id).unwrap();
+            if m.sprinting {
+                sprinted = true;
+                assert!((m.speed_attr() - 0.3 * 1.3).abs() < 1e-4, "{}", m.speed_attr());
+            } else {
+                assert!((m.speed_attr() - 0.3).abs() < 1e-4);
+            }
+            for e in &ev {
+                if let Event::Mobs(v, _) = e {
+                    seen |= v.iter().any(|v| v.id == id && v.flags & 2048 != 0);
+                }
+            }
+        }
+        assert!(sprinted && seen);
     }
 }

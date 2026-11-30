@@ -9,7 +9,8 @@
 
 ## 2026-11-29
 
-- When it rains villagers run in through their nearest doors instead of all crowding into the first door of the village (vanilla's findNearestDoorUnrestricted ties on the restriction count, 0 by day; fixed, `--vanilla-parity` keeps it)
+- Ocelots creep after a fish and sprint away (EntityOcelot.updateAITick: sneaking at speed 0.6, sprinting at 1.33 with the +30% sprint boost), with ModelOcelot's sneaking and sprinting poses (body down and tail level, galloping legs)
+- `de95f63` - When it rains villagers run in through their nearest doors instead of all crowding into the first door of the village (vanilla's findNearestDoorUnrestricted ties on the restriction count, 0 by day; fixed, `--vanilla-parity` keeps it)
 - `cac4180` - Animals, villagers and golems keep wandering: despawnEntity now resets their entityAge near the player as vanilla does for every mob, not only for those that can despawn, and runs each tick (it ran every 40). Before, they stopped wandering five seconds after spawning or loading (EntityAIWander needs an age under 100), so only the go-home and go-indoors tasks moved them, all at once. `MINERUST_SHOT_BURST=n` takes n more screenshots 0.1 s apart
 - `fbee121` - Villagers in deserts, savannas and snowy biomes no longer dash to a door and back all day long (vanilla's EntityAIMoveIndoors goes in whenever the biome has no lightning; fixed, `--vanilla-parity` keeps it)
 - `2d0db13` - Chickens fold their wings on the ground: the flap angle is multiplied by destPos as RenderChicken.handleRotationFloat does (it was always fully open, the wings stuck out sideways)

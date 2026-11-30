@@ -2199,6 +2199,19 @@ pub(super) fn update(m: &mut Mob, cx: &mut Cx) {
     if m.kind == Kind::Villager {
         villager_restock(m, cx);
     }
+    // EntityOcelot.updateAITick: creeping after a fish at 0.6, running
+    // at 1.33 (the move helper's speed while it has somewhere to go)
+    if m.kind == Kind::Ocelot {
+        let (sneak, sprint) = match m.move_to {
+            Some(_) if m.move_speed == 0.6 => (true, false),
+            Some(_) if m.move_speed == 1.33 => (false, true),
+            _ => (false, false),
+        };
+        m.sneaking = sneak;
+        if m.sprinting != sprint {
+            m.set_sprinting(sprint);
+        }
+    }
     m.move_helper();
     m.look_update();
     m.target_player = m.attack_target == Some(Target::Player);
