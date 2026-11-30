@@ -22,7 +22,7 @@
 AI：
 - [ ] 馬：任務 AI 已完成；尚缺 `EntityAIRunAroundLikeCrazy` 以外的騎乘者行為（`func_110256_cu` 鬆開韁繩的特殊情況）、殭屍與骷髏馬的生成（只能用召喚）
 - [ ] 村莊的剩餘部分：村民的 `villageObj` 指向已消失的村莊時，原版仍保留舊物件到下次尋找（這裡當成沒有村莊）；被打時的聲望與憤怒粒子晚一個 tick（`setRevengeTarget` 的通知在下一個生物 tick 處理）；`EntityAIFollowGolem` 讓鐵魔像停下與丟花、`EntityAIVillagerMate` 讓對方的年齡變 6000，這兩件事在所有生物動完後才套用
-- [ ] 終界使者、烈焰使者、惡魂、蝙蝠、魷魚的 `updateEntityActionState`（`extra.rs`、`nether.rs`）逐行對照原始碼
+- [ ] 惡魂的 `updateEntityActionState`（`nether.rs`）只鎖定 64 格內的玩家，原版先在 100 格內鎖定、每 20 tick 重找；火焰彈用生物自己的亂數（原版是火焰彈的）（烈焰使者已改用 `ai::old_update`；終界使者、蝙蝠、魷魚已對照；魷魚的移動仍比原版早一個 tick 套用，`inWater` 用的是魷魚自己的判斷箱）
 
 生成與狀態：
 - [ ] 火焰彈的飛行與碰撞（`EntityFireball.onUpdate`）是分段步進的射線，不是原版的 `rayTraceBlocks` 加實體 AABB；只有被玩家打回的火焰彈記得射手是玩家

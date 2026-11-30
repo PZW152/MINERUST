@@ -4458,6 +4458,7 @@ impl Sim {
             revenge_timer: self.last_attacker_time,
             last_attack_time: self.last_attacked_time,
             armor_pieces: play.inv.armor.iter().flatten().count() as i32,
+            pumpkin: play.inv.armor[3].is_some_and(|s| s.id == crate::block::PUMPKIN as u16),
             held,
             looting: crate::enchant::level(crate::enchant::LOOTING, play.inv.held().as_ref()),
             creative: play.mode == GameMode::Creative,
@@ -11297,5 +11298,84 @@ mod tests {
         assert!(!pigs.iter().any(|&p| p < (y - 100) as f64), "the far one despawned");
         let cow = sim.mobs.list.iter().find(|m| m.kind == Kind::Cow && m.pos[1] < (y - 100) as f64);
         assert!(cow.is_some_and(|c| !c.persistent));
+    }
+
+    /// EntityEnderman.shouldAttackPlayer: a pumpkin on the head lets the
+    /// player look an enderman in the eye.
+    #[test]
+    fn pumpkin_heads_do_not_anger_endermen() {
+        use crate::entity::mob::Kind;
+        for pumpkin in [false, true] {
+            let (mut sim, x, y, z) = redstone_sim();
+            arena(&mut sim, x, y, z);
+            fence_in(&mut sim, x, y, z);
+            crate::gamerules::set("doMobSpawning", "false");
+            crate::gamerules::set("mobGriefing", "false");
+            sim.world_time = 18000;
+            sim.difficulty = crate::entity::living::Difficulty::Hard;
+            sim.play.mode = GameMode::Survival;
+            if pumpkin {
+                sim.play.inv.armor[3] = Some(crate::item::Stack::new(crate::block::PUMPKIN as u16, 0, 1));
+            }
+            let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+            let mut r = JavaRandom::new(5);
+            let id = sim.mobs.spawn(Kind::Enderman, [x as f64 + 0.5, (y + 1) as f64, z as f64 + 6.5], 0.0, &mut r);
+            let mut angry = false;
+            for _ in 0..60 {
+                // an angry one teleports off once it gets close
+                let Some(m) = sim.mobs.list.iter().find(|m| m.id == id) else { break };
+                angry |= m.angry;
+                let d = [m.pos[0] - feet[0], m.bb.min[1] + 1.45 - (feet[1] + 1.62), m.pos[2] - feet[2]];
+                let yaw = (-d[0].atan2(d[2])).to_degrees() as f32;
+                let pitch = (-d[1].atan2((d[0] * d[0] + d[2] * d[2]).sqrt())).to_degrees() as f32;
+                let mut ev = Vec::new();
+                sim.step(&[Command::Player(feet, [yaw, pitch], false)], &mut ev);
+            }
+            assert_eq!(angry, !pumpkin);
+        }
+    }
+
+    /// EntityCreature.updateEntityActionState: a blaze only attacks a
+    /// player it can see, and stands off strafing while it fires.
+    #[test]
+    fn blazes_do_not_shoot_through_walls() {
+        use crate::entity::mob::Kind;
+        for wall in [false, true] {
+            let (mut sim, x, y, z) = redstone_sim();
+            arena(&mut sim, x, y, z);
+            fence_in(&mut sim, x, y, z);
+            crate::gamerules::set("doMobSpawning", "false");
+            sim.difficulty = crate::entity::living::Difficulty::Hard;
+            sim.play.mode = GameMode::Survival;
+            let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+            let mut r = JavaRandom::new(5);
+            let id = sim.mobs.spawn(Kind::Blaze, [x as f64 + 0.5, (y + 1) as f64, z as f64 + 10.5], 0.0, &mut r);
+            let mut shots = 0;
+            for t in 0..200 {
+                if wall && t == 0 {
+                    // a wall the blaze cannot see through, once it has found
+                    // the player
+                    for _ in 0..3 {
+                        let mut ev = Vec::new();
+                        sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
+                    }
+                    for dx in -2..14 {
+                        for dy in 1..5 {
+                            sim.world.set_block(x + dx, y + dy, z + 4, block::STONE, 0, 3);
+                        }
+                    }
+                }
+                let before = sim.mobs.fireballs.len();
+                let mut ev = Vec::new();
+                sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
+                shots += sim.mobs.fireballs.len().saturating_sub(before);
+            }
+            assert!(sim.mobs.list.iter().any(|m| m.id == id));
+            if wall {
+                assert_eq!(shots, 0);
+            } else {
+                assert!(shots >= 3, "{shots}");
+            }
+        }
     }
 }

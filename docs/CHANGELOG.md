@@ -7,9 +7,14 @@
 2026-11-20 以前的長篇開發日誌（每次的驗證方式、量測數字、找到的原因）保存在 git 歷史裡：
 `git show c57b73a:docs/HANDOFF.md` 的第 9 節。
 
+## 2026-11-30
+
+- Blazes run on the ported EntityCreature AI: they only fire at a player they can see (they shot through walls), stand off and strafe while firing (hasAttacked), and their shots sound at volume 2 instead of the ghast's 10
+- Endermen leave a player with a pumpkin on the head alone when looked at (EntityEnderman.shouldAttackPlayer), and teleport without the trail of portal particles vanilla never shows (its server-side spawnParticle draws nothing); squids far from the player stop swimming (EntitySquid.updateEntityActionState, entityAge over 100)
+
 ## 2026-11-29
 
-- Mobs are persistent only after picking up an item or being named, as in vanilla: zombie pigmen from portals and silverfish from stone despawn again (they piled up for ever), swamp hut witches and withers can despawn far away, and village villagers, world animals and bred young stop wandering when the player is far, like vanilla
+- `c8e790d` - Mobs are persistent only after picking up an item or being named, as in vanilla: zombie pigmen from portals and silverfish from stone despawn again (they piled up for ever), swamp hut witches and withers can despawn far away, and village villagers, world animals and bred young stop wandering when the player is far, like vanilla
 - `d88b1c7` - Ocelots creep after a fish and sprint away (EntityOcelot.updateAITick: sneaking at speed 0.6, sprinting at 1.33 with the +30% sprint boost), with ModelOcelot's sneaking and sprinting poses (body down and tail level, galloping legs)
 - `de95f63` - When it rains villagers run in through their nearest doors instead of all crowding into the first door of the village (vanilla's findNearestDoorUnrestricted ties on the restriction count, 0 by day; fixed, `--vanilla-parity` keeps it)
 - `cac4180` - Animals, villagers and golems keep wandering: despawnEntity now resets their entityAge near the player as vanilla does for every mob, not only for those that can despawn, and runs each tick (it ran every 40). Before, they stopped wandering five seconds after spawning or loading (EntityAIWander needs an age under 100), so only the go-home and go-indoors tasks moved them, all at once. `MINERUST_SHOT_BURST=n` takes n more screenshots 0.1 s apart

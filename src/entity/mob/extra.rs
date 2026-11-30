@@ -126,9 +126,10 @@ impl Mob {
                 old[1] + (self.pos[1] - old[1]) * t + r.next_double() * 2.9,
                 old[2] + (self.pos[2] - old[2]) * t + (r.next_double() - 0.5) * 0.6 * 2.0,
             ];
-            if i % 4 == 0 {
-                out.particles.push(("portal", p, m));
-            }
+            // World.spawnParticle on the server reaches only WorldManager,
+            // which draws nothing: vanilla shows no trail, only the
+            // enderman's own client-side portal particles.
+            let _ = (p, m);
         }
         out.sounds.push(("mob.endermen.portal", old, 1.0, 1.0));
         out.sounds.push(("mob.endermen.portal", self.pos, 1.0, 1.0));
@@ -144,6 +145,9 @@ impl Mob {
 
     /// `EntityEnderman.shouldAttackPlayer`: the player looks at its head.
     fn stared_at(&self, w: &ServerWorld, player: &PlayerInfo) -> bool {
+        if player.pumpkin {
+            return false;
+        }
         let (yaw, pitch) = (
             player.yaw.to_radians() as f64,
             player.pitch.to_radians() as f64,
@@ -404,8 +408,10 @@ pub fn squid(m: &mut Mob, w: &mut ServerWorld) {
     };
     m.in_water = water;
     // updateEntityActionState
-    m.age += 0;
-    if m.rand.next_int_n(50) == 0
+    // (entityAge was counted and reset near the player in tick_mob)
+    if m.age > 100 {
+        m.sq_vec = [0.0; 3];
+    } else if m.rand.next_int_n(50) == 0
         || !m.in_water
         || (m.sq_vec[0] == 0.0 && m.sq_vec[1] == 0.0 && m.sq_vec[2] == 0.0)
     {

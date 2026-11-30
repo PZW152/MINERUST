@@ -37,6 +37,7 @@ pub struct Cx<'a> {
     pub out: &'a mut Outcome,
     pub arrows: &'a mut Vec<Arrow>,
     pub strikes: &'a mut Vec<Strike>,
+    pub balls: &'a mut Vec<super::nether::Fireball>,
     /// `World.isDaytime()`
     pub day: bool,
 }
@@ -3399,7 +3400,7 @@ fn build_pet(m: &mut Mob) {
 pub fn uses_old(k: Kind) -> bool {
     matches!(
         k,
-        Kind::Spider | Kind::CaveSpider | Kind::Silverfish | Kind::PigZombie
+        Kind::Spider | Kind::CaveSpider | Kind::Silverfish | Kind::PigZombie | Kind::Blaze
     )
 }
 
@@ -3480,8 +3481,59 @@ fn attack_entity(m: &mut Mob, t: Target, v: &View, dist: f32, cx: &mut Cx) {
             }
         }
         Kind::Silverfish => melee(m, cx, 1.2),
+        Kind::Blaze => {
+            // EntityBlaze.attackEntity
+            if m.attack_cooldown <= 0 && dist < 2.0 && overlap {
+                m.attack_cooldown = 20;
+                attack_as_mob(m, t, v, cx);
+            } else if dist < 30.0 {
+                let dx = v.pos[0] - m.pos[0];
+                let h = (v.bb.max[1] - v.bb.min[1]) as f32;
+                let dy = v.bb.min[1] + (h / 2.0) as f64 - (m.pos[1] + (m.height() / 2.0) as f64);
+                let dz = v.pos[2] - m.pos[2];
+                if m.attack_cooldown == 0 {
+                    m.stare += 1;
+                    if m.stare == 1 {
+                        m.attack_cooldown = 60;
+                        m.angry = true;
+                    } else if m.stare <= 4 {
+                        m.attack_cooldown = 6;
+                    } else {
+                        m.attack_cooldown = 100;
+                        m.stare = 0;
+                        m.angry = false;
+                    }
+                    if m.stare > 1 {
+                        let spread = math::sqrt_float(dist) * 0.5;
+                        // playAuxSFX 1009: volume 2, the pitch from the
+                        // client world's random
+                        cx.out.sounds.push(("mob.ghast.fireball", m.pos, 2.0, aux_pitch()));
+                        let g1 = m.rand.next_gaussian() * spread as f64;
+                        let g2 = m.rand.next_gaussian() * spread as f64;
+                        let at = [m.pos[0], m.pos[1] + (m.height() / 2.0) as f64 + 0.5, m.pos[2]];
+                        let id = m.id;
+                        cx.balls.push(super::nether::Fireball::new(
+                            &mut m.rand,
+                            id,
+                            at,
+                            [dx + g1, dy, dz + g2],
+                            true,
+                        ));
+                    }
+                }
+                m.yaw = (dz.atan2(dx) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+                m.has_attacked = true;
+            }
+        }
         _ => melee(m, cx, 2.0),
     }
+}
+
+/// `RenderGlobal.playAuxSFX`'s pitch, drawn from the client world's
+/// random rather than the mob's.
+pub(super) fn aux_pitch() -> f32 {
+    use crate::util::math::math_random;
+    ((math_random() as f32 - math_random() as f32) * 0.2) + 1.0
 }
 
 /// `EntityLiving.faceEntity`
@@ -3502,6 +3554,8 @@ pub(super) fn old_update(m: &mut Mob, cx: &mut Cx) {
     // tick_mob has counted this tick into entityAge already; the original
     // does that only in the idle branch below
     m.age -= 1;
+    // isMovementCeased
+    m.has_attacked = false;
     if m.kind == Kind::PigZombie {
         // EntityPigZombie.onUpdate
         if m.anger_sound > 0 {
@@ -3545,8 +3599,9 @@ pub(super) fn old_update(m: &mut Mob, cx: &mut Cx) {
     if m.attack_target == Some(Target::Player) && !cx.player.attackable {
         m.attack_target = None;
     }
-    if m.attack_target.is_none() || has_path(m) && m.rand.next_int_n(20) != 0 {
-        if (!has_path(m) && m.rand.next_int_n(180) == 0 || m.rand.next_int_n(120) == 0)
+    if m.has_attacked || m.attack_target.is_none() || has_path(m) && m.rand.next_int_n(20) != 0 {
+        if !m.has_attacked
+            && (!has_path(m) && m.rand.next_int_n(180) == 0 || m.rand.next_int_n(120) == 0)
             && m.age < 100
         {
             update_wander_path(m, cx);
@@ -3591,6 +3646,17 @@ pub(super) fn old_update(m: &mut Mob, cx: &mut Cx) {
             m.move_forward = speed;
             m.ai_speed = 0.1;
             m.yaw += turn;
+            if m.has_attacked {
+                if let Some(v) = m.attack_target.and_then(|t| cx.view(t)) {
+                    // stand off and strafe round the target
+                    let (tx, tz) = (v.pos[0] - m.pos[0], v.pos[2] - m.pos[2]);
+                    let before = m.yaw;
+                    m.yaw = (tz.atan2(tx) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+                    let a = (before - m.yaw + 90.0) * std::f32::consts::PI / 180.0;
+                    m.move_strafe = -math::sin(a) * m.move_forward;
+                    m.move_forward = math::cos(a) * m.move_forward;
+                }
+            }
             if dy > 0.0 {
                 m.old_jump = true;
             }

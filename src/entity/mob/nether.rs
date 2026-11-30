@@ -268,7 +268,7 @@ pub fn ghast(
                     "mob.ghast.charge",
                     m.pos,
                     10.0,
-                    (m.rand.next_float() - m.rand.next_float()) * 0.2 + 1.0,
+                    super::ai::aux_pitch(),
                 ));
             }
             m.fuse += 1;
@@ -277,7 +277,7 @@ pub fn ghast(
                     "mob.ghast.fireball",
                     m.pos,
                     10.0,
-                    (m.rand.next_float() - m.rand.next_float()) * 0.2 + 1.0,
+                    super::ai::aux_pitch(),
                 ));
                 let yaw = m.yaw.to_radians();
                 let look = [-(yaw.sin()) as f64, 0.0, yaw.cos() as f64];
@@ -309,15 +309,9 @@ pub fn ghast(
     }
 }
 
-/// `EntityBlaze.onLivingUpdate` / `attackEntity` (old AI: walks at the
-/// player and lobs three fireballs per volley).
-pub fn blaze(
-    m: &mut Mob,
-    w: &mut ServerWorld,
-    player: &PlayerInfo,
-    balls: &mut Vec<Fireball>,
-    out: &mut Outcome,
-) {
+/// `EntityBlaze.onLivingUpdate` up to `super.onLivingUpdate`; its
+/// `attackEntity` runs in `ai::old_update`.
+pub fn blaze(m: &mut Mob, w: &mut ServerWorld, player: &PlayerInfo, out: &mut Outcome) {
     if m.wet(w) {
         // attackEntityFrom(DamageSource.drown, 1)
         m.hurt_src(1.0, false, false, true);
@@ -342,63 +336,5 @@ pub fn blaze(
     }
     if !m.on_ground && m.motion[1] < 0.0 {
         m.motion[1] *= 0.6;
-    }
-    if m.target_player {
-        let d2 = m.dist2(player.feet);
-        let pb = player.bb();
-        if m.attack_cooldown <= 0 && d2 < 4.0 && pb.max[1] > m.bb.min[1] && pb.min[1] < m.bb.max[1]
-        {
-            m.attack_cooldown = 20;
-            let (dx, dz) = (player.feet[0] - m.pos[0], player.feet[2] - m.pos[2]);
-            let f = (dx * dx + dz * dz).sqrt().max(1e-4);
-            let _ = f;
-            out.hits.push(Hit::Melee {
-                kind: Kind::Blaze,
-                by: m.id,
-                fire: 0,
-                amount: 6.0,
-                knock: [0.0; 3],
-                from: m.pos,
-                effect: None,
-            });
-            out.attacker = Some(m.id);
-        } else if d2 < 30.0 * 30.0 {
-            let dx = player.feet[0] - m.pos[0];
-            let dy = player.feet[1] + 0.9 - (m.pos[1] + 0.9);
-            let dz = player.feet[2] - m.pos[2];
-            if m.attack_cooldown == 0 {
-                m.stare += 1;
-                if m.stare == 1 {
-                    m.attack_cooldown = 60;
-                    m.angry = true;
-                } else if m.stare <= 4 {
-                    m.attack_cooldown = 6;
-                } else {
-                    m.attack_cooldown = 100;
-                    m.stare = 0;
-                    m.angry = false;
-                }
-                if m.stare > 1 {
-                    let spread = (d2.sqrt() as f32).sqrt() * 0.5;
-                    out.sounds.push((
-                        "mob.ghast.fireball",
-                        m.pos,
-                        10.0,
-                        (m.rand.next_float() - m.rand.next_float()) * 0.2 + 1.0,
-                    ));
-                    let g1 = m.rand.next_gaussian() * spread as f64;
-                    let g2 = m.rand.next_gaussian() * spread as f64;
-                    let at = [m.pos[0], m.pos[1] + 0.9 + 0.5, m.pos[2]];
-                    balls.push(Fireball::new(
-                        &mut m.rand,
-                        m.id,
-                        at,
-                        [dx + g1, dy, dz + g2],
-                        true,
-                    ));
-                }
-            }
-            m.yaw = (dz.atan2(dx) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
-        }
     }
 }

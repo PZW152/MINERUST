@@ -644,6 +644,8 @@ pub struct Mob {
     /// `EntityLiving`'s `currentTarget`, `numTicksToChaseTarget` and
     /// `randomYawVelocity`.
     old_jump: bool,
+    /// `EntityCreature.hasAttacked`: a blaze in range stands and strafes.
+    has_attacked: bool,
     /// `EntityAISit.isSitting`: told to sit (`sitting` is whether it does).
     pub sit_order: bool,
     /// `EntityAnimal.inLove`: ticks of love left after being fed.
@@ -729,6 +731,8 @@ pub struct PlayerInfo {
     pub last_attack_time: i32,
     /// Worn armour pieces (`getArmorVisibility` is a quarter of it).
     pub armor_pieces: i32,
+    /// A pumpkin in the helmet slot (`EntityEnderman.shouldAttackPlayer`).
+    pub pumpkin: bool,
     /// Item ids the player holds (for tempting).
     pub held: Option<u16>,
     /// `getLootingModifier` of the held stack, for kills by the player's
@@ -1021,6 +1025,7 @@ impl Mob {
             nav_last_tick: 0,
             nav_last_pos: [0.0; 3],
             old_jump: false,
+            has_attacked: false,
             sit_order: false,
             in_love: 0,
             idle_target: false,
@@ -5764,6 +5769,7 @@ fn tick_mob(
             out: &mut *out,
             arrows: &mut *arrows,
             strikes: &mut *strikes,
+            balls: &mut *balls,
             day,
         };
         ai::update(m, &mut cx);
@@ -5772,6 +5778,10 @@ fn tick_mob(
         }
     }
     let old = ai::uses_old(m.kind);
+    if m.kind == Kind::Blaze {
+        // EntityBlaze.onLivingUpdate before super.onLivingUpdate
+        nether::blaze(m, w, player, out);
+    }
     if old {
         // EntityCreature.updateEntityActionState
         let mut cx = ai::Cx {
@@ -5781,6 +5791,7 @@ fn tick_mob(
             out: &mut *out,
             arrows: &mut *arrows,
             strikes: &mut *strikes,
+            balls: &mut *balls,
             day,
         };
         ai::old_update(m, &mut cx);
@@ -5900,17 +5911,6 @@ fn tick_mob(
             Kind::PigZombie => {
                 if m.target_player {
                     chase(m, w, player, out);
-                } else {
-                    wander(m, w, 1.0, 120);
-                }
-            }
-            Kind::Blaze => {
-                nether::blaze(m, w, player, balls, out);
-                if m.target_player {
-                    m.look_at = Some(player.eye());
-                    if m.no_path() || m.ticks % 20 == 0 {
-                        m.path_to(w, player.feet[0], player.feet[1], player.feet[2], 1.0);
-                    }
                 } else {
                     wander(m, w, 1.0, 120);
                 }
