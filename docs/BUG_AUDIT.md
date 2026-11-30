@@ -35,6 +35,7 @@
 | BUG-ID | CLASS | 原版行為 | 本專案結果 | 測試 / 依據 | STATUS | 檔案 |
 |---|---|---|---|---|---|---|
 | MC-10176 | R | 大橡樹、黑橡樹、叢林巨樹的樹枝原木無條件放置，可取代基岩等任何方塊 | 只放進樹木可生長的方塊 | 相容模式下與原版逐方塊一致；預設模式加了檢查 | FIXED | `world/features/bigtrees.rs`, `misc.rs` |
+| 下雨時全村擠向同一扇門 | R | `Village.findNearestDoorUnrestricted` 在 16 格內只比門的限制計數；白天限制計數全為 0（只有夜間的 `EntityAIRestrictOpenDoor` 會加），嚴格小於使清單中第一扇門永遠勝出，下雨時全村村民以速度 1.0 衝向同一扇門 | 限制計數相同時取最近的門 | 玩家回報（2026-11-30）；`village::tests::unrestricted_door_is_the_nearest_one` | FIXED | `village.rs` |
 | 不下雨的生態域村民白天亂跑 | R | `EntityAIMoveIndoors.shouldExecute` 的條件是「晚上或下雨或生態域不能打雷」，沙漠、熱帶草原、雪地永遠成立，村民整天以速度 1.0 衝向門內再出來，門一直開關 | 只在晚上、或這裡真的在下雨時進屋 | 玩家回報（2026-11-30）；`sim::tests::desert_villagers_stay_out_by_day`：沙漠門聲 30 次→0 | FIXED | `entity/mob/ai_village.rs` |
 | 掉落物在樓梯上彈跳 | R | 樓梯的方塊邊界在 `addCollisionBoxesToList` 之後設回整格，`isBlockFullCube` 當成完整方塊；物品停在低階時 `pushOutOfBlocks` 一直把它往上推，落回再推，永遠彈跳 | 由多個碰撞箱組成、且實體沒碰到任何一個的方塊不推 | 玩家回報（2026-11-30）；`sim::tests::items_rest_on_the_low_step_of_stairs` | FIXED | `entity/base.rs` |
 | MC-29490 | R | 1.7 光照黑斑：在高度圖下方新建的區段天空光全為 0 | 新區段的露天欄位直接給 15 | 這正是比對時在叢林樹冠下觀察到的現象 | FIXED | `world/server.rs` |

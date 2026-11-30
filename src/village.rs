@@ -206,16 +206,24 @@ impl Village {
     pub fn nearest_door_unrestricted(&self, x: i32, y: i32, z: i32) -> Option<&Door> {
         let mut best: Option<&Door> = None;
         let mut d = i32::MAX;
+        // Fixed: by day no door has a restriction (RestrictOpenDoor only
+        // counts at night), so every villager within 16 blocks took the
+        // first door of the list and the whole village crowded through it
+        // when it rained. Among doors as restricted, the nearest wins.
+        let fixed = crate::compat::fixed();
+        let mut near = i32::MAX;
         for door in &self.doors {
-            let mut k = door.dist2(x, y, z);
+            let dist = door.dist2(x, y, z);
+            let mut k = dist;
             if k > 256 {
                 k = k.wrapping_mul(1000);
             } else {
                 k = door.restriction;
             }
-            if k < d {
+            if k < d || fixed && k == d && dist < near {
                 best = Some(door);
                 d = k;
+                near = dist;
             }
         }
         best
@@ -793,6 +801,19 @@ pub fn block_pos(p: [f64; 3]) -> [i32; 3] {
 
 #[cfg(test)]
 mod tests {
+
+    /// findNearestDoorUnrestricted: doors that no villager restricts
+    /// (all of them by day) go to the nearest, not the first listed.
+    #[test]
+    fn unrestricted_door_is_the_nearest_one() {
+        let door = |x: i32, uid: u32| Door { x, y: 64, z: 0, idx: 0, idz: 2, last_activity: 0, restriction: 0, uid };
+        let v = Village { doors: vec![door(0, 1), door(10, 2), door(14, 3)], ..Default::default() };
+        assert_eq!(v.nearest_door_unrestricted(13, 64, 0).map(|d| d.uid), Some(3));
+        let mut v = v;
+        v.doors[2].restriction = 1;
+        assert_eq!(v.nearest_door_unrestricted(13, 64, 0).map(|d| d.uid), Some(2), "a less restricted door first");
+    }
+
     use super::*;
 
     #[test]
