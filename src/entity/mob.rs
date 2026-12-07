@@ -490,6 +490,8 @@ pub struct Mob {
     pub jockey: Option<(Kind, bool)>,
     /// `EntityChicken.func_152117_i`: carrying a chicken jockey.
     pub chicken_jockey: bool,
+    /// A spider jockey's effect, rolled after its skeleton.
+    pub spider_effect_pending: bool,
     /// `EntityGhast.targetedEntity` (the player) and `aggroCooldown`.
     pub ghast_target: bool,
     pub aggro_cooldown: i32,
@@ -977,6 +979,7 @@ impl Mob {
             mount: None,
             jockey: None,
             chicken_jockey: false,
+            spider_effect_pending: false,
             ghast_target: false,
             aggro_cooldown: 0,
             in_portal: false,
@@ -1196,6 +1199,12 @@ impl Mob {
     /// `onSpawnWithEgg`: `EntityLiving`'s follow-range bonus for all but
     /// the cave spider, then each class's own part.
     pub fn on_spawn(&mut self, world_rand: &mut JavaRandom, cx: &SpawnCtx) {
+        self.on_spawn_group(world_rand, cx, &mut None);
+    }
+
+    /// `onSpawnWithEgg(data)` with the `IEntityLivingData` a pack shares:
+    /// the first of a pack makes it, the rest take theirs from it.
+    pub fn on_spawn_group(&mut self, world_rand: &mut JavaRandom, cx: &SpawnCtx, group: &mut Option<Group>) {
         if self.kind != Kind::CaveSpider {
             // followRange "Random spawn bonus" (no follow-range attribute
             // is read here yet; the draw keeps the mob's random in step)
@@ -1222,9 +1231,17 @@ impl Mob {
                 let t = cx.tension;
                 self.can_pick_up_loot = self.rand.next_float() < 0.55 * t;
                 // EntityZombie$GroupData: child and villager from the world's
-                // random (not carried through a pack yet)
-                let child = world_rand.next_float() < 0.05;
-                let villager = world_rand.next_float() < 0.05;
+                // random, once a pack
+                let (child, villager) = match *group {
+                    Some(Group::Zombie { child, villager }) => (child, villager),
+                    Some(_) => (false, false),
+                    None => {
+                        let c = world_rand.next_float() < 0.05;
+                        let v = world_rand.next_float() < 0.05;
+                        *group = Some(Group::Zombie { child: c, villager: v });
+                        (c, v)
+                    }
+                };
                 // EntityPigZombie.onSpawnWithEgg: setVillager(false) after
                 if villager && self.kind == Kind::Zombie {
                     self.zombie_villager = true;
@@ -1292,10 +1309,14 @@ impl Mob {
             Kind::Spider => {
                 if world_rand.next_int_n(100) == 0 {
                     self.jockey = Some((Kind::Skeleton, false));
+                    // the effect is rolled once the skeleton has spawned
+                    self.spider_effect_pending = true;
+                } else {
+                    self.spider_effect(world_rand, cx, group);
                 }
             }
             // EntityHorse.onSpawnWithEgg
-            Kind::Horse => self.spawn_horse(),
+            Kind::Horse => self.spawn_horse(group),
             _ => {}
         }
     }
@@ -2849,6 +2870,32 @@ impl Mob {
         to
     }
 
+    /// `EntitySpider.onSpawnWithEgg`'s GroupData: on Hard, a pack may be
+    /// given speed, strength, regeneration or invisibility for good.
+    pub fn spider_effect(&mut self, world_rand: &mut JavaRandom, cx: &SpawnCtx, group: &mut Option<Group>) {
+        let id = match *group {
+            Some(Group::Spider(id)) => id,
+            Some(_) => 0,
+            None => {
+                let mut id = 0;
+                if cx.hard && world_rand.next_float() < 0.1 * cx.tension {
+                    // setRandomEffect
+                    id = match world_rand.next_int_n(5) {
+                        0 | 1 => crate::potion::MOVE_SPEED,
+                        2 => crate::potion::DAMAGE_BOOST,
+                        3 => crate::potion::REGENERATION,
+                        _ => crate::potion::INVISIBILITY,
+                    };
+                }
+                *group = Some(Group::Spider(id));
+                id
+            }
+        };
+        if id > 0 {
+            self.potions.add_effect(crate::potion::Effect::new(id, i32::MAX, 0));
+        }
+    }
+
     /// `Entity.setFire`, shortened by Fire Protection on the equipment
     /// (`EnchantmentProtection.func_92093_a`).
     pub fn set_fire(&mut self, seconds: i32) {
@@ -3557,12 +3604,24 @@ impl Mobs {
         yaw: f32,
         world_rand: &mut JavaRandom,
     ) -> u32 {
+        self.spawn_group(kind, pos, yaw, world_rand, &mut None)
+    }
+
+    /// `spawn` as one of a group sharing `onSpawnWithEgg`'s data.
+    pub fn spawn_group(
+        &mut self,
+        kind: Kind,
+        pos: [f64; 3],
+        yaw: f32,
+        world_rand: &mut JavaRandom,
+        group: &mut Option<Group>,
+    ) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
         let seed = self.rand.next_long();
         let mut m = Mob::new(id, kind, pos, yaw, seed);
         let cx = SpawnCtx::default();
-        m.on_spawn(world_rand, &cx);
+        m.on_spawn_group(world_rand, &cx, group);
         self.list.push(m);
         self.finish_jockey(id, world_rand, &cx);
         id
@@ -3597,6 +3656,11 @@ impl Mobs {
                 s.on_spawn(world_rand, cx);
                 s.mount = Some(id);
                 self.list.push(s);
+                if let Some(sp) = self.list.iter_mut().find(|m| m.id == id) {
+                    if std::mem::take(&mut sp.spider_effect_pending) {
+                        sp.spider_effect(world_rand, cx, &mut None);
+                    }
+                }
             }
             _ => {
                 let near = if existing {
@@ -6888,6 +6952,8 @@ pub fn world_gen_spawning(w: &mut ServerWorld, biome: i32, x0: i32, z0: i32, r: 
         return;
     }
     while r.next_float() < 0.1 {
+        // a group shares onSpawnWithEgg's data
+        w.gen_group += 1;
         let mut wr = std::mem::replace(&mut w.rand, JavaRandom::new(0));
         let e = *pick(&mut wr, &list);
         w.rand = wr;
@@ -6908,6 +6974,7 @@ pub fn world_gen_spawning(w: &mut ServerWorld, biome: i32, x0: i32, z0: i32, r: 
                                 kind,
                                 pos: [x as f64 + 0.5, y as f64, z as f64 + 0.5],
                                 yaw,
+                                group: w.gen_group,
                             });
                     }
                     done = true;
@@ -6989,6 +7056,8 @@ pub fn natural_spawning(
             'packs: for _ in 0..3 {
                 let (mut px, py, mut pz) = (x, y, z);
                 let mut entry: Option<Entry> = None;
+                // IEntityLivingData, one a pack
+                let mut group: Option<Group> = None;
                 for _ in 0..4 {
                     px += rand.next_int_n(6) - rand.next_int_n(6);
                     pz += rand.next_int_n(6) - rand.next_int_n(6);
@@ -7042,7 +7111,7 @@ pub fn natural_spawning(
                     let mut m = mobs.make(kind, [fx, fy, fz], yaw);
                     if can_spawn_here(w, &mut m, &mut rand) {
                         let cx = SpawnCtx::of(w, m.pos);
-                        m.on_spawn(&mut rand, &cx);
+                        m.on_spawn_group(&mut rand, &cx, &mut group);
                         let mid = m.id;
                         mobs.list.push(m);
                         mobs.finish_jockey(mid, &mut rand, &cx);
@@ -7156,6 +7225,17 @@ mod loot_tests {
 }
 
 /// What `onSpawnWithEgg` reads from the world.
+/// The `IEntityLivingData` of `onSpawnWithEgg` a pack shares.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Group {
+    /// `EntityZombie$GroupData`
+    Zombie { child: bool, villager: bool },
+    /// `EntitySpider$GroupData`: the potion id (0 for none)
+    Spider(i32),
+    /// `EntityHorse$GroupData`: type and variant
+    Horse(i32, i32),
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpawnCtx {
     /// `getTensionFactorForBlock` at the mob

@@ -501,6 +501,8 @@ pub enum GenEntity {
         kind: crate::entity::mob::Kind,
         pos: [f64; 3],
         yaw: f32,
+        /// which `performWorldGenSpawning` group it is of
+        group: u64,
     },
 }
 
@@ -616,6 +618,8 @@ pub struct ServerWorld {
     /// replaced (explosions, commands): their `breakBlock` spills what
     /// they hold (`Play::spill_broken`).
     pub broken_containers: Vec<[i32; 3]>,
+    /// Counts `performWorldGenSpawning` groups.
+    pub gen_group: u64,
     /// `TileEntityComparator.outputSignal` by position.
     pub comparators: std::collections::BTreeMap<[i32; 3], i32>,
     /// `TileEntityDaylightDetector` positions.
@@ -693,6 +697,7 @@ impl ServerWorld {
             particles: Vec::new(),
             occupants: Vec::new(),
             broken_containers: Vec::new(),
+            gen_group: 0,
             comparators: Default::default(),
             daylight_detectors: Default::default(),
             chest_users: Default::default(),

@@ -27,7 +27,7 @@ AI：
 生成與狀態：
 - [ ] 火焰彈的飛行與碰撞（`EntityFireball.onUpdate`）是分段步進的射線，不是原版的 `rayTraceBlocks` 加實體 AABB；只有被玩家打回的火焰彈記得射手是玩家
 - [ ] 殭屍增援的剩餘部分：丟擲物與爆炸造成的傷害還不知道來源實體（`DamageSource.getEntity`，只看攻擊目標）；找生成點時 `checkNoEntityCollision` 只看生物、玩家與船，沒看礦車、點燃的 TNT 與掉落方塊；跟隨距離的 `Random zombie-spawn bonus` 修飾值
-- [ ] `onSpawnWithEgg` 的其餘部分：殭屍的擊退抗性加成、跟隨距離的 `nextGaussian`、蜘蛛在困難模式的藥水效果、
+- [ ] `onSpawnWithEgg` 的其餘部分：殭屍的擊退抗性加成、跟隨距離的 `nextGaussian`、
       馬的逐行核對
 - [ ] 區塊的 `InhabitedTime`：Anvil 存檔已讀寫；MINERUST 自己的存檔格式（`level.txt` 世界）還不存，重新載入從 0 開始
 - [ ] 高壓苦力怕的剩餘部分：盔甲層的捲動（目前靜止）

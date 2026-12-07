@@ -2474,6 +2474,7 @@ impl Sim {
         let mut rnd = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
         // spawned as vanilla does, without persistence (only picking up an
         // item and a name tag make a mob persistent)
+        let mut gen_group: (Option<u64>, Option<crate::entity::mob::Group>) = (None, None);
         for e in std::mem::take(&mut self.world.gen_entities) {
             use crate::world::server::GenEntity;
             match e {
@@ -2517,8 +2518,12 @@ impl Sim {
                         m.variant = variant;
                     }
                 }
-                GenEntity::Animal { kind, pos, yaw } => {
-                    let id = self.mobs.spawn(kind, pos, yaw, &mut rnd);
+                GenEntity::Animal { kind, pos, yaw, group } => {
+                    // one onSpawnWithEgg data for each group
+                    if gen_group.0 != Some(group) {
+                        gen_group = (Some(group), None);
+                    }
+                    let id = self.mobs.spawn_group(kind, pos, yaw, &mut rnd, &mut gen_group.1);
                     if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == id) {
                     }
                 }
@@ -11211,6 +11216,33 @@ mod tests {
         assert!(m.time_until_portal > 0);
     }
 
+    /// onSpawnWithEgg's IEntityLivingData: a herd shares its type and
+    /// colour (each its own markings), a zombie pack whether it is young.
+    #[test]
+    fn packs_share_their_spawn_data() {
+        use crate::entity::mob::{Group, Kind};
+        let (mut sim, x, y, z) = redstone_sim();
+        let at = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        let mut r = JavaRandom::new(11);
+        for seed in 0..20 {
+            sim.mobs.rand = JavaRandom::new(seed);
+            let mut g: Option<Group> = None;
+            let ids: Vec<u32> = (0..4).map(|_| sim.mobs.spawn_group(Kind::Horse, at, 0.0, &mut r, &mut g)).collect();
+            let v: Vec<i32> = ids
+                .iter()
+                .map(|id| sim.mobs.list.iter().find(|m| m.id == *id).unwrap().variant)
+                .collect();
+            assert!(v.iter().all(|k| k >> 16 == v[0] >> 16 && k & 0xFF == v[0] & 0xFF), "{v:?}");
+            let mut g: Option<Group> = None;
+            let ids: Vec<u32> = (0..4).map(|_| sim.mobs.spawn_group(Kind::Zombie, at, 0.0, &mut r, &mut g)).collect();
+            let young: Vec<bool> = ids
+                .iter()
+                .map(|id| sim.mobs.list.iter().find(|m| m.id == *id).unwrap().is_child())
+                .collect();
+            assert!(young.iter().all(|&b| b == young[0]), "{young:?}");
+        }
+    }
+
     /// BlockChest.func_149953_o: a sitting ocelot on a chest keeps it shut.
     #[test]
     fn sitting_ocelot_keeps_a_chest_shut() {
@@ -11712,7 +11744,10 @@ mod tests {
         crate::gamerules::set("doMobSpawning", "false");
         sim.play.mode = GameMode::Survival;
         let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        // the ocelot's own random, whatever the world's spawning drew before
+        sim.mobs.rand = JavaRandom::new(1);
         let mut r = JavaRandom::new(5);
+        sim.mobs.list.clear();
         let id = sim.mobs.spawn(Kind::Ocelot, [x as f64 + 3.5, (y + 1) as f64, z as f64 + 3.5], 0.0, &mut r);
         let mut sprinted = false;
         let mut seen = false;
@@ -11749,7 +11784,7 @@ mod tests {
         let far = [x as f64 + 3.5, (y - 140) as f64, z as f64 + 3.5];
         sim.world.gen_entities.push(GenEntity::Mob { kind: Kind::PigZombie, pos: near, variant: 0 });
         sim.world.gen_entities.push(GenEntity::Mob { kind: Kind::PigZombie, pos: far, variant: 0 });
-        sim.world.gen_entities.push(GenEntity::Animal { kind: Kind::Cow, pos: far, yaw: 0.0 });
+        sim.world.gen_entities.push(GenEntity::Animal { kind: Kind::Cow, pos: far, yaw: 0.0, group: 1 });
         let mut ev = Vec::new();
         sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
         let pigs: Vec<f64> = sim.mobs.list.iter().filter(|m| m.kind == Kind::PigZombie).map(|m| m.pos[1]).collect();
@@ -11808,6 +11843,7 @@ mod tests {
             sim.play.mode = GameMode::Survival;
             let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
             let mut r = JavaRandom::new(5);
+            sim.mobs.list.clear();
             let id = sim.mobs.spawn(Kind::Blaze, [x as f64 + 0.5, (y + 1) as f64, z as f64 + 10.5], 0.0, &mut r);
             let mut shots = 0;
             for t in 0..200 {
@@ -11819,7 +11855,7 @@ mod tests {
                         sim.step(&[Command::Player(feet, [0.0, 0.0], false)], &mut ev);
                     }
                     for dx in -2..14 {
-                        for dy in 1..5 {
+                        for dy in 1..24 {
                             sim.world.set_block(x + dx, y + dy, z + 4, block::STONE, 0, 3);
                         }
                     }

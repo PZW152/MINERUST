@@ -1353,6 +1353,8 @@ mod tests {
         let feet = [f[0], f[1] + 30.0, f[2]];
         let look = Command::Player(feet, [180.0, 0.0], false);
         sim.step(&[look.clone()], &mut Vec::new());
+        // the ghast's own random, whatever the world's spawning drew before
+        sim.mobs.rand = JavaRandom::new(1);
         let mut r = JavaRandom::new(1);
         let g = sim.mobs.spawn(Kind::Ghast, [feet[0], feet[1], feet[2] - 20.0], 0.0, &mut r);
         let mut ball = Fireball::new(g, [feet[0], feet[1] + 0.5, feet[2] - 2.0], [0.0, 0.0, 1.0], false);

@@ -147,13 +147,22 @@ impl Mob {
     }
 
     /// `EntityHorse.onSpawnWithEgg` (no group data: each horse its own).
-    pub fn spawn_horse(&mut self) {
-        let (htype, variant) = if self.rand.next_int_n(10) == 0 {
-            (1, 0)
-        } else {
-            let colour = self.rand.next_int_n(7);
-            let marks = self.rand.next_int_n(5);
-            (0, colour | marks << 8)
+    pub fn spawn_horse(&mut self, group: &mut Option<super::Group>) {
+        // EntityHorse$GroupData: the type and colour a herd shares, the
+        // markings each its own
+        let (htype, variant) = match *group {
+            Some(super::Group::Horse(t, v)) => (t, v & 0xFF | self.rand.next_int_n(5) << 8),
+            _ => {
+                let tv = if self.rand.next_int_n(10) == 0 {
+                    (1, 0)
+                } else {
+                    let colour = self.rand.next_int_n(7);
+                    let marks = self.rand.next_int_n(5);
+                    (0, colour | marks << 8)
+                };
+                *group = Some(super::Group::Horse(tv.0, tv.1));
+                tv
+            }
         };
         self.variant = htype << 16 | variant;
         if self.rand.next_int_n(5) == 0 {
