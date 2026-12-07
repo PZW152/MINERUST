@@ -2648,6 +2648,7 @@ impl Sim {
             self.mobs
                 .throwables
                 .iter()
+                .filter(|t| self.tracked(feet, t.e.pos, 64.0))
                 .map(|t| {
                     let (id, m) = t.kind.item();
                     (t.e.pos, t.e.prev, id, m)
@@ -2658,7 +2659,12 @@ impl Sim {
             self.fish_hook.as_ref().map(|h| (h.e.pos, h.e.prev)),
         ));
         events.push(Event::Falling(
-            self.play.falling.iter().map(|f| f.view()).collect(),
+            self.play
+                .falling
+                .iter()
+                .filter(|f| self.tracked(feet, f.e.pos, 160.0))
+                .map(|f| f.view())
+                .collect(),
         ));
         if self.respawn_pending {
             self.respawn_pending = false;
