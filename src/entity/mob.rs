@@ -3213,29 +3213,11 @@ impl Mob {
         (self.pos[0] - p[0]).powi(2) + (self.pos[1] - p[1]).powi(2) + (self.pos[2] - p[2]).powi(2)
     }
 
-    /// `EntityLivingBase.canEntityBeSeen`: no opaque block on the eye line.
+    /// `EntityLivingBase.canEntityBeSeen`: `rayTraceBlocks(eye, other's eye)`
+    /// finds nothing (every block that can be hit stops the look: glass,
+    /// fences and panes too, by their collision boxes).
     fn can_see(&self, w: &ServerWorld, to: [f64; 3]) -> bool {
-        let from = self.eye();
-        let steps = (((to[0] - from[0]).abs() + (to[1] - from[1]).abs() + (to[2] - from[2]).abs())
-            * 4.0) as i32
-            + 1;
-        for i in 0..=steps {
-            let t = i as f64 / steps as f64;
-            let p = [
-                from[0] + (to[0] - from[0]) * t,
-                from[1] + (to[1] - from[1]) * t,
-                from[2] + (to[2] - from[2]) * t,
-            ];
-            let id = w.peek_block(
-                math::floor_double(p[0]),
-                math::floor_double(p[1]),
-                math::floor_double(p[2]),
-            );
-            if block::info(id).opaque {
-                return false;
-            }
-        }
-        true
+        crate::entity::raytrace::ray_trace_blocks(w, self.eye(), to, false, false, false).is_none()
     }
 }
 
