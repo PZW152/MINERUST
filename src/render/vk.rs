@@ -48,6 +48,8 @@ struct TerrainOut {
     @location(1) color: vec4<f32>,
     @location(2) light: vec2<f32>,
     @location(3) rel: vec3<f32>,
+    // 1 for item sprites: the items atlas has no mipmaps
+    @location(4) nomip: f32,
 }
 
 @vertex
@@ -63,6 +65,7 @@ fn vs_terrain(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location
     o.color = color;
     o.light = light.xy * (255.0 / 16.0);
     o.rel = rel;
+    o.nomip = light.z;
     return o;
 }
 
@@ -76,6 +79,9 @@ fn fog_factor(d: f32) -> f32 {
 @fragment
 fn fs_terrain(i: TerrainOut) -> @location(0) vec4<f32> {
     var t = textureSample(tex, samp, i.uv);
+    if (i.nomip > 0.5) {
+        t = textureSampleLevel(tex, samp, i.uv, 0.0);
+    }
     // U from 2 up: the Unicode glyph cache in the GUI sheet (text in the
     // world: signs and name tags)
     if (i.uv.x >= 1.5) {

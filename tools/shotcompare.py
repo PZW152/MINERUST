@@ -242,6 +242,13 @@ SCENES = {
         "-247 96 137 2 F 264 0", "-245 96 137 2 F 1 1", "-243 96 137 2 F 276 2",
         "-241 96 137 2 F 35:14 3", "-238 97 137 2 F 0",
     ])),
+    # RenderItemFrame: a framed compass points along the frame's own bearing
+    # on the spawn point, in each of the item's four turns
+    "frame_compass": dict(seed=12345, time=6000, pos=(-242.5, 97.0, 133.5), look=(0.0, 5.0), setblock=";".join(
+        [f"{x} 95 {z} 1" for x in range(-249, -235) for z in range(131, 138)] +
+        [f"{x} {y} 137 1" for x in range(-249, -235) for y in range(96, 102)]), hang=";".join([
+        "-245 97 137 2 F 345 0", "-244 97 137 2 F 345 1", "-241 97 137 2 F 345 2", "-240 97 137 2 F 345 3",
+    ])),
 }
 
 

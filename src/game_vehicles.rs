@@ -534,6 +534,38 @@ impl Game {
                             crate::render::entities::map_quads(out, &m, &d, true, light);
                         }
                     } else {
+                        // a compass shows the frame's own bearing on the spawn
+                        // point: TextureCompass.updateCompass(world, posX, posZ,
+                        // wrapAngleTo180(180 + hangingDirection * 90), false, true)
+                        let icon = (s.id == 345)
+                            .then(|| {
+                                use std::f64::consts::PI;
+                                let tiles = &self.atlas.compass.tiles;
+                                let n = tiles.len() as i32;
+                                if n == 0 {
+                                    return None;
+                                }
+                                let target = if self.dim == 0 {
+                                    let sp = self.spawn_point;
+                                    let dx = sp[0] as f64 - p[0];
+                                    let dz = sp[2] as f64 - p[2];
+                                    let yaw = math::wrap_angle_180(180.0 + h.dir as f32 * 90.0) as f64 % 360.0;
+                                    -((yaw - 90.0) * PI / 180.0 - dz.atan2(dx))
+                                } else {
+                                    // Math.random() each time it is drawn
+                                    let t = std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map_or(0, |d| d.subsec_nanos());
+                                    let mut r = crate::java::JavaRandom::new(t as i64 ^ h.id as i64);
+                                    r.next_double() * PI as f32 as f64 * 2.0
+                                };
+                                let mut f = ((target / (PI * 2.0) + 1.0) * n as f64) as i32 % n;
+                                while f < 0 {
+                                    f = (f + n) % n;
+                                }
+                                Some(tiles[f as usize])
+                            })
+                            .flatten();
                         crate::render::entities::framed_item(
                             out,
                             &self.atlas,
@@ -541,6 +573,7 @@ impl Game {
                             &m,
                             self.player.yaw,
                             light,
+                            icon,
                         );
                     }
                 }

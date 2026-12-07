@@ -427,6 +427,19 @@ pub fn push_armor_glint(v: &[Vertex], t: [f32; 4], age: f32) {
     });
 }
 
+/// The light of an item's 2D sprite: a third byte of 255 has the shader
+/// sample mip level 0, as `TextureMap(1, "textures/items")` keeps no mipmaps
+/// (only the blocks atlas takes `mipmapLevels`). Seen nearly side-on, the
+/// extruded edges would otherwise take a coarse level whose averaged alpha
+/// lets a transparent row show beside an opaque one.
+fn sprite_light(l: [u8; 4], s: &Stack) -> [u8; 4] {
+    if s.block().is_some() {
+        l
+    } else {
+        [l[0], l[1], 255, l[3]]
+    }
+}
+
 /// `ItemRenderer.renderItemIn2D` with the glint over it when `glint`.
 fn extruded_glint(
     out: &mut Vec<Vertex>,
@@ -905,7 +918,7 @@ pub fn item_entity(
                     m = mul(&m, &translate(-0.5, -0.25, -(step * layers as f32 / 2.0)));
                     for _ in 0..layers {
                         m = mul(&m, &translate(0.0, 0.0, step));
-                        extruded_glint(out, t, &m, l, tint, 0.0625, pass == 0 && s.has_effect());
+                        extruded_glint(out, t, &m, sprite_light(l, &s), tint, 0.0625, pass == 0 && s.has_effect());
                     }
                 } else {
                     // fast graphics: flat sprites turned to the camera
@@ -1393,7 +1406,7 @@ pub fn render_item(out: &mut Vec<Vertex>, atlas: &Atlas, s: Stack, m: &Mat4, l: 
                 mm = mul(&mm, &rot_y(50.0));
                 mm = mul(&mm, &rot_z(335.0));
                 mm = mul(&mm, &translate(-0.9375, -0.0625, 0.0));
-                extruded_glint(out, t, &mm, l, tint, 0.0625, pass == 0 && s.has_effect());
+                extruded_glint(out, t, &mm, sprite_light(l, &s), tint, 0.0625, pass == 0 && s.has_effect());
             }
         }
     }
@@ -1463,7 +1476,8 @@ pub fn living_label(
 
 /// `RenderItemFrame.renderItem`: the frame's item through
 /// `RenderItem.doRender` with `renderInFrame` (a new `EntityItem`: age 0,
-/// no hover, partial 0, one item). `m` already holds the frame's turn.
+/// no hover, partial 0, one item). `m` already holds the frame's turn;
+/// `icon` replaces the item's sprite (the compass at the frame's bearing).
 pub fn framed_item(
     out: &mut Vec<Vertex>,
     atlas: &Atlas,
@@ -1471,6 +1485,7 @@ pub fn framed_item(
     m: &Mat4,
     view_yaw: f32,
     l: [u8; 4],
+    icon: Option<[f32; 4]>,
 ) {
     let s = Stack { count: 1, ..s };
     // sin(0) * 0.1 + 0.1
@@ -1498,7 +1513,11 @@ pub fn framed_item(
                     None => return,
                 }
             } else {
-                atlas.stack_passes(&s)
+                let mut v = atlas.stack_passes(&s);
+                if let (Some(i), Some(first)) = (icon, v.first_mut()) {
+                    first.0 = i;
+                }
+                v
             };
             let k = 0.5128205f32;
             let outer = mul(&mul(&base, &scale(k, k, k)), &translate(0.0, -0.05, 0.0));
@@ -1508,7 +1527,7 @@ pub fn framed_item(
                     let mut mm = mul(&outer, &rot_y(180.0));
                     mm = mul(&mm, &translate(-0.5, -0.25, -(step / 2.0)));
                     mm = mul(&mm, &translate(0.0, 0.0, step));
-                    extruded_glint(out, t, &mm, l, tint, 0.0625, pass == 0 && s.has_effect());
+                    extruded_glint(out, t, &mm, sprite_light(l, &s), tint, 0.0625, pass == 0 && s.has_effect());
                 } else {
                     // fast graphics: the flat sprite still turns to the camera
                     let mm = mul(&outer, &rot_y(180.0 - view_yaw));

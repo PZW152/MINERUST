@@ -211,6 +211,9 @@ pub struct Dial {
     pub y: u32,
     /// Mip chain of every frame (`framesTextureData`).
     pub frames: Vec<Vec<Vec<u8>>>,
+    /// Every frame as a tile of its own, for a dial drawn at an angle of
+    /// its own (`RenderItemFrame`'s compass).
+    pub tiles: Vec<[f32; 4]>,
 }
 
 /// Mip chain for one tile, as it is stored in the atlas.
@@ -582,8 +585,14 @@ impl Atlas {
             let frames = (0..count)
                 .map(|i| mip_chain(crop(&img, 0, i * img.w, size), size))
                 .collect();
+            let tiles = (0..count)
+                .map(|i| {
+                    let t = b.add(crop(&img, 0, i * img.w, size), size);
+                    b.rects[t as usize]
+                })
+                .collect();
             let (x, y) = b.origins[items[&(id, 0)] as usize];
-            Ok(Dial { x, y, frames })
+            Ok(Dial { x, y, frames, tiles })
         };
         let compass = dial("compass", 345)?;
         let clock = dial("clock", 347)?;
