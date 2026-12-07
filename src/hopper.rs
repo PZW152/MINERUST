@@ -115,11 +115,13 @@ impl Play {
         let normal = |x: i32, y: i32, z: i32| block::info(w.peek_block(x, y, z)).normal_cube();
         let own = w.peek_block(p[0], p[1], p[2]);
         let chest = |x: i32, y: i32, z: i32| w.peek_block(x, y, z) == own;
-        if normal(p[0], p[1] + 1, p[2]) {
+        // under a solid block or a sitting ocelot, this half or the other
+        if normal(p[0], p[1] + 1, p[2]) || self.cat_on(p) {
             return None;
         }
         for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-            if chest(p[0] + dx, p[1], p[2] + dz) && normal(p[0] + dx, p[1] + 1, p[2] + dz) {
+            let q = [p[0] + dx, p[1], p[2] + dz];
+            if chest(q[0], q[1], q[2]) && (normal(q[0], q[1] + 1, q[2]) || self.cat_on(q)) {
                 return None;
             }
         }

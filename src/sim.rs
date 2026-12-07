@@ -2527,6 +2527,13 @@ impl Sim {
         }
         self.world.rand = rnd;
         self.tick_mobs(&mut play, events);
+        play.sitting_cats = self
+            .mobs
+            .list
+            .iter()
+            .filter(|m| m.kind == crate::entity::mob::Kind::Ocelot && m.sitting && !m.dead)
+            .map(|m| m.bb)
+            .collect();
         self.tick_mob_rider(&mut play);
         self.tick_vehicles(&mut play, events);
         self.tick_fish_hook(&mut play);
@@ -11202,6 +11209,36 @@ mod tests {
         let m = nether.mobs.list.iter().find(|m| m.kind == Kind::PigZombie).expect("arrived");
         assert!((m.pos[0] - (x as f64 + 1.5) / 8.0).abs() < 20.0, "{:?}", m.pos);
         assert!(m.time_until_portal > 0);
+    }
+
+    /// BlockChest.func_149953_o: a sitting ocelot on a chest keeps it shut.
+    #[test]
+    fn sitting_ocelot_keeps_a_chest_shut() {
+        use crate::entity::mob::Kind;
+        let (mut sim, x, y, z) = redstone_sim();
+        sim.world.set_block(x, y + 1, z, block::CHEST, 2, 3);
+        let mut r = JavaRandom::new(9);
+        let id = sim.mobs.spawn(Kind::Ocelot, [x as f64 + 0.5, (y + 2) as f64, z as f64 + 0.5], 0.0, &mut r);
+        if let Some(m) = sim.mobs.list.iter_mut().find(|m| m.id == id) {
+            m.sitting = true;
+        }
+        let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 2.5];
+        let open = |sim: &mut Sim| {
+            sim.step(
+                &[
+                    Command::Player(feet, [180.0, 0.0], false),
+                    Command::Use { target: [x, y + 1, z], face: [0, 0, 1], sneaking: false, hit: [0.5, 0.5, 1.0] },
+                ],
+                &mut Vec::new(),
+            );
+        };
+        sim.step(&[], &mut Vec::new());
+        open(&mut sim);
+        assert!(!matches!(sim.play.open, crate::play::Open::Chest(_)), "the cat sits on it");
+        sim.mobs.list.retain(|m| m.id != id);
+        sim.step(&[], &mut Vec::new());
+        open(&mut sim);
+        assert!(matches!(sim.play.open, crate::play::Open::Chest(_)), "opens once the cat is gone");
     }
 
     /// BlockFlowerPot / BlockSkull.breakBlock: removed otherwise than by

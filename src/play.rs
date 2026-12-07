@@ -274,6 +274,9 @@ pub struct Play {
     pub orbs: Vec<([f64; 3], i32)>,
     /// Boats and minecarts with their trackers.
     pub vehicles: Vec<crate::entity::vehicle::Tracked>,
+    /// The boxes of the sitting ocelots, as the mobs left them last tick
+    /// (`BlockChest.func_149953_o`).
+    pub sitting_cats: Vec<Aabb>,
     pub next_item: u32,
     /// Sounds and particles of the item entities this tick.
     pub fx: Vec<crate::entity::base::Fx>,
@@ -577,6 +580,7 @@ impl Play {
             items: Vec::new(),
             falling: Vec::new(),
             vehicles: Vec::new(),
+            sitting_cats: Vec::new(),
             orbs: Vec::new(),
             falling_hits: Vec::new(),
             mob_collected: Vec::new(),
@@ -1042,6 +1046,15 @@ impl Play {
         }
     }
 
+    /// `BlockChest.func_149953_o`: a sitting ocelot in the block above.
+    pub fn cat_on(&self, p: Pos) -> bool {
+        let area = Aabb {
+            min: [p[0] as f64, (p[1] + 1) as f64, p[2] as f64],
+            max: [(p[0] + 1) as f64, (p[1] + 2) as f64, (p[2] + 1) as f64],
+        };
+        self.sitting_cats.iter().any(|c| c.intersects(&area))
+    }
+
     /// The player finished digging `p` (or clicked it in creative).
     pub fn dig(&mut self, w: &mut ServerWorld, p: Pos) {
         let id = w.block(p[0], p[1], p[2]);
@@ -1252,10 +1265,10 @@ impl Play {
                             break;
                         }
                     }
-                    if halves
-                        .iter()
-                        .any(|q| block::info(w.block(q[0], q[1] + 1, q[2])).normal_cube())
-                    {
+                    // under a solid block or a sitting ocelot (either half)
+                    if halves.iter().any(|q| {
+                        block::info(w.block(q[0], q[1] + 1, q[2])).normal_cube() || self.cat_on(*q)
+                    }) {
                         return true;
                     }
                     for q in &halves {
