@@ -382,6 +382,10 @@ fn map_extending(g: &Grid) -> Option<Stack> {
         }
     }
     let m = g.slot(4)?;
+    // matches: the map's data must be below scale 4
+    if crate::map::known_scale(m.meta).is_some_and(|s| s >= 4) {
+        return None;
+    }
     Some(
         Stack { count: 1, ..m }.edit_tag(|t| {
             t.set("map_is_scaling", crate::world::anvil::Nbt::Byte(1));

@@ -73,7 +73,7 @@ AI：
       （目前只畫伺服器位置）；`RenderFish` 的 GL 光照（法線 (0,1,0)，與丟擲物同樣未做）
 - [ ] 煙火的剩餘部分：物品說明文字（`ItemFirework.addInformation`、`ItemFireworkCharge` 的顏色與形狀）、煙火之星圖示的疊色、發射時客戶端也會再播一次升空聲（原版兩邊都播，這裡只播伺服器那次）、`fireworksSpark` 以外的 `EntityFireworkSparkFX` 碰撞細節
 - [ ] 拴繩的剩餘部分：存檔裡牽在玩家手上的 `Leash` 寫 UUID 0（讀回時一律當成玩家）、生物死亡時的拴繩、尋路的 `setAvoidsWater(false)` 只對有任務 AI 的生物有用
-- [ ] 地圖的剩餘部分：框中地圖的綠色標記（`updateDecorations(1, ...)`）、地圖擴大配方在比例 4 時應拒絕（目前在做新地圖時才夾到 4）、物品說明的「Scaling at 1:N」、只送變動的欄（`MapInfo.dirtyMinY`，目前整張送出）、未載入區塊不會為了地圖而載入
+- [ ] 地圖的剩餘部分：框中地圖的綠色標記（`updateDecorations(1, ...)`）、物品說明的「Scaling at 1:N」、只送變動的欄（`MapInfo.dirtyMinY`，目前整張送出）、未載入區塊不會為了地圖而載入
 - [ ] 物品展示框的剩餘部分：框中指南針指向框的方向、
       框中附魔物品的光澤；箭與丟擲物打中畫或展示框（需確認 `canBeCollidedWith` 在箭的碰撞裡有算到）；
       活塞推動或被方塊壓到時的判定只靠每 100 tick 的 `onValidSurface`（與原版相同，但未逐一比對）

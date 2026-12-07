@@ -2582,6 +2582,7 @@ impl Sim {
         }
         self.play = play;
         self.tick_maps(events);
+        crate::map::publish_scales(&self.maps.list);
         self.tick_lightning(events);
         // EntityPlayer.onUpdate: playOneMinute; addStat calls; onDeath
         self.stats_file.increase_stat("stat.playOneMinute", 1);

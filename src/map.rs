@@ -343,6 +343,24 @@ impl MapData {
 }
 
 /// Every map of the world, loaded from `data/` as they are needed.
+/// The scales of the maps the server has, for `RecipesMapExtending.matches`
+/// (`getMapData(...).scale < 4`), which the crafting grid asks without the
+/// world at hand.
+static SCALES: std::sync::Mutex<Vec<(i32, u8)>> = std::sync::Mutex::new(Vec::new());
+
+/// Publishes the scales of the loaded maps.
+pub fn publish_scales(list: &HashMap<i32, MapData>) {
+    if let Ok(mut v) = SCALES.lock() {
+        v.clear();
+        v.extend(list.iter().map(|(id, m)| (*id, m.scale)));
+    }
+}
+
+/// The scale of map `id`, if the server has it loaded.
+pub fn known_scale(id: i32) -> Option<u8> {
+    SCALES.lock().ok()?.iter().find(|e| e.0 == id).map(|e| e.1)
+}
+
 #[derive(Default)]
 pub struct Maps {
     pub list: HashMap<i32, MapData>,
