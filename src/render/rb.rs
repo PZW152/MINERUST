@@ -5440,6 +5440,211 @@ impl<'a, 'b> Rb<'a, 'b> {
 }
 
 impl<'a, 'b> Rb<'a, 'b> {
+    /// `World.doesBlockHaveSolidTopSurface` on the render cache.
+    fn solid_top(&self, x: i32, y: i32, z: i32) -> bool {
+        let id = self.block_at(x, y, z);
+        if block::info(id).normal_cube() {
+            return true;
+        }
+        let m = self.meta_at(x, y, z);
+        match id {
+            block::STONE_SLAB | block::WOODEN_SLAB => m & 8 == 8,
+            block::SNOW_LAYER => m & 7 == 7,
+            block::HOPPER => true,
+            id if block::is_stairs(id) => m & 4 == 4,
+            _ => false,
+        }
+    }
+
+    /// `renderBlockTripWireSource`: the plank on the wall (a standard block
+    /// with the planks texture), the stick and the ring as rotated boxes of
+    /// the hook's texture, and, attached, the start of the wire.
+    pub fn render_block_tripwire_source(&mut self, x: i32, y: i32, z: i32) -> bool {
+        let meta = self.meta_at(x, y, z);
+        let dir = meta & 3;
+        let attached = meta & 4 == 4;
+        let powered = meta & 8 == 8;
+        let floating = !self.solid_top(x, y - 1, z);
+        let had_override = self.overrideBlockTexture.is_some();
+        if !had_override {
+            self.overrideBlockTexture =
+                Some(Icon::new(self.atlas().tile(block::PLANKS, 0, 0).unwrap_or([0.0; 4])));
+        }
+        let (a, b, c) = (0.25f32, 0.125f32, 0.125f32);
+        let (y0, y1) = ((0.3f32 - a) as f64, (0.3f32 + a) as f64);
+        let (b, c) = (b as f64, c as f64);
+        match dir {
+            2 => self.set_render_bounds(0.5 - b, y0, 1.0 - c, 0.5 + b, y1, 1.0),
+            0 => self.set_render_bounds(0.5 - b, y0, 0.0, 0.5 + b, y1, c),
+            1 => self.set_render_bounds(1.0 - c, y0, 0.5 - b, 1.0, y1, 0.5 + b),
+            _ => self.set_render_bounds(0.0, y0, 0.5 - b, c, y1, 0.5 + b),
+        }
+        self.render_standard(x, y, z);
+        if !had_override {
+            self.overrideBlockTexture = None;
+        }
+        self.bright = self.mixed(x, y, z);
+        self.color(1.0, 1.0, 1.0);
+        let icon = match self.overrideBlockTexture {
+            Some(i) => i,
+            None => self.side_icon(0),
+        };
+        // Vec3.rotateAroundX / rotateAroundY with MathHelper's tables
+        let rot_x = |v: &mut [f64; 3], ang: f32| {
+            let (c, s) = (crate::util::math::cos(ang) as f64, crate::util::math::sin(ang) as f64);
+            let (y, z) = (v[1] * c + v[2] * s, v[2] * c - v[1] * s);
+            v[1] = y;
+            v[2] = z;
+        };
+        let rot_y = |v: &mut [f64; 3], ang: f32| {
+            let (c, s) = (crate::util::math::cos(ang) as f64, crate::util::math::sin(ang) as f64);
+            let (x, z) = (v[0] * c + v[2] * s, v[2] * c - v[0] * s);
+            v[0] = x;
+            v[2] = z;
+        };
+        let turn = |v: &mut [f64; 3]| match dir {
+            2 => rot_y(v, 0.0),
+            0 => rot_y(v, std::f32::consts::PI),
+            1 => rot_y(v, std::f32::consts::PI / 2.0),
+            _ => rot_y(v, -std::f32::consts::PI / 2.0),
+        };
+        let corners = |hx: f64, hy: f64, hz: f64| -> [[f64; 3]; 8] {
+            [
+                [-hx, 0.0, -hz],
+                [hx, 0.0, -hz],
+                [hx, 0.0, hz],
+                [-hx, 0.0, hz],
+                [-hx, hy, -hz],
+                [hx, hy, -hz],
+                [hx, hy, hz],
+                [-hx, hy, hz],
+            ]
+        };
+        let place = |v: &mut [f64; 3]| {
+            v[0] += x as f64 + 0.5;
+            v[1] += y as f64 + 0.3125f32 as f64;
+            v[2] += z as f64 + 0.5;
+        };
+        // the stick
+        let mut st = corners(0.046875f32 as f64, 0.3125f32 as f64, 0.046875f32 as f64);
+        for v in st.iter_mut() {
+            v[2] += 0.0625;
+            if powered {
+                rot_x(v, std::f32::consts::PI / 6.0);
+                v[1] -= 0.4375;
+            } else if attached {
+                rot_x(v, 0.08726647);
+                v[1] -= 0.4375;
+            } else {
+                rot_x(v, -std::f32::consts::PI * 2.0 / 9.0);
+                v[1] -= 0.375;
+            }
+            rot_x(v, std::f32::consts::PI / 2.0);
+            turn(v);
+            place(v);
+        }
+        self.hook_box(&st, &icon, (7.0, 9.0, 9.0, 16.0));
+        // the ring
+        let mut rg = corners(0.09375f32 as f64, 0.03125f32 as f64, 0.09375f32 as f64);
+        for v in rg.iter_mut() {
+            v[2] += 0.21875;
+            if powered {
+                v[1] -= 0.09375;
+                v[2] -= 0.1625;
+                rot_x(v, 0.0);
+            } else if attached {
+                v[1] += 0.015625;
+                v[2] -= 0.171875;
+                rot_x(v, 0.17453294);
+            } else {
+                rot_x(v, 0.87266463);
+            }
+            turn(v);
+            place(v);
+        }
+        self.hook_box(&rg, &icon, (5.0, 11.0, 3.0, 9.0));
+        if attached {
+            let ring_y = rg[0][1];
+            let w = 0.03125f32;
+            let a0 = (0.5f32 - w / 2.0) as f64;
+            let a1 = a0 + w as f64;
+            let (u0, v0, u1, v1) = (icon.min_u(), icon.v(2.0), icon.max_u(), icon.v(4.0));
+            let h = ((if floating { 3.5f32 } else { 1.5f32 }) / 16.0) as f64;
+            self.color(0.75, 0.75, 0.75);
+            let (fx, fy, fz) = (x as f64, y as f64, z as f64);
+            match dir {
+                2 => {
+                    self.vertex(fx + a0, fy + h, fz + 0.25, u0, v0);
+                    self.vertex(fx + a1, fy + h, fz + 0.25, u0, v1);
+                    self.vertex(fx + a1, fy + h, fz, u1, v1);
+                    self.vertex(fx + a0, fy + h, fz, u1, v0);
+                    self.vertex(fx + a0, ring_y, fz + 0.5, u0, v0);
+                    self.vertex(fx + a1, ring_y, fz + 0.5, u0, v1);
+                    self.vertex(fx + a1, fy + h, fz + 0.25, u1, v1);
+                    self.vertex(fx + a0, fy + h, fz + 0.25, u1, v0);
+                }
+                0 => {
+                    self.vertex(fx + a0, fy + h, fz + 0.75, u0, v0);
+                    self.vertex(fx + a1, fy + h, fz + 0.75, u0, v1);
+                    self.vertex(fx + a1, ring_y, fz + 0.5, u1, v1);
+                    self.vertex(fx + a0, ring_y, fz + 0.5, u1, v0);
+                    self.vertex(fx + a0, fy + h, fz + 1.0, u0, v0);
+                    self.vertex(fx + a1, fy + h, fz + 1.0, u0, v1);
+                    self.vertex(fx + a1, fy + h, fz + 0.75, u1, v1);
+                    self.vertex(fx + a0, fy + h, fz + 0.75, u1, v0);
+                }
+                1 => {
+                    self.vertex(fx, fy + h, fz + a1, u0, v1);
+                    self.vertex(fx + 0.25, fy + h, fz + a1, u1, v1);
+                    self.vertex(fx + 0.25, fy + h, fz + a0, u1, v0);
+                    self.vertex(fx, fy + h, fz + a0, u0, v0);
+                    self.vertex(fx + 0.25, fy + h, fz + a1, u0, v1);
+                    self.vertex(fx + 0.5, ring_y, fz + a1, u1, v1);
+                    self.vertex(fx + 0.5, ring_y, fz + a0, u1, v0);
+                    self.vertex(fx + 0.25, fy + h, fz + a0, u0, v0);
+                }
+                _ => {
+                    self.vertex(fx + 0.5, ring_y, fz + a1, u0, v1);
+                    self.vertex(fx + 0.75, fy + h, fz + a1, u1, v1);
+                    self.vertex(fx + 0.75, fy + h, fz + a0, u1, v0);
+                    self.vertex(fx + 0.5, ring_y, fz + a0, u0, v0);
+                    self.vertex(fx + 0.75, fy + h, fz + a1, u0, v1);
+                    self.vertex(fx + 1.0, fy + h, fz + a1, u1, v1);
+                    self.vertex(fx + 1.0, fy + h, fz + a0, u1, v0);
+                    self.vertex(fx + 0.75, fy + h, fz + a0, u0, v0);
+                }
+            }
+        }
+        self.set_render_bounds(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+        true
+    }
+
+    /// The six faces of a rotated box of `renderBlockTripWireSource`: the
+    /// first two with V from `v0` to `v0 + 2`, the sides to `v1`.
+    fn hook_box(&mut self, c: &[[f64; 3]; 8], icon: &Icon, (u_lo, u_hi, v0, v1): (f64, f64, f64, f64)) {
+        let faces = [[0, 1, 2, 3], [7, 6, 5, 4], [1, 0, 4, 5], [2, 1, 5, 6], [3, 2, 6, 7], [0, 3, 7, 4]];
+        let (mut a, mut b, mut cc, mut d) = (0.0, 0.0, 0.0, 0.0);
+        for (k, f) in faces.iter().enumerate() {
+            if k == 0 {
+                a = icon.u(u_lo);
+                b = icon.v(v0);
+                cc = icon.u(u_hi);
+                d = icon.v(v0 + 2.0);
+            } else if k == 2 {
+                a = icon.u(u_lo);
+                b = icon.v(v0);
+                cc = icon.u(u_hi);
+                d = icon.v(v1);
+            }
+            let p = |i: usize| c[f[i]];
+            let (p0, p1, p2, p3) = (p(0), p(1), p(2), p(3));
+            self.vertex(p0[0], p0[1], p0[2], a, d);
+            self.vertex(p1[0], p1[1], p1[2], cc, d);
+            self.vertex(p2[0], p2[1], p2[2], cc, b);
+            self.vertex(p3[0], p3[1], p3[2], a, b);
+        }
+    }
+
     /// `renderBlockStairs`: the base, then the step boxes of
     /// `isInnerStair` / `setStepShapeForCollisions` with `field_152631_f`
     /// (`shapes::stairs` returns them in that order).

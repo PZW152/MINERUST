@@ -218,6 +218,16 @@ SCENES = {
         [f"{x} 96 137 157 1" for x in range(-249, -236)] + ["-250 96 137 152"] +
         ["-246 96 139 66 0", "-245 96 139 66 0", "-244 96 139 1", "-244 97 139 66 0",
          "-240 96 133 28 0"])),
+    # renderBlockTripWireSource / renderBlockTripWire: hooks on stone walls with a wire between,
+    # a lone hook, a wire across x, vines and a lily pad
+    "tripwire": dict(seed=12345, time=6000, drain=True, pos=(-242.5, 97.6, 131.5), look=(0.0, 30.0), setblock=";".join(
+        [f"{x} 95 {z} 1" for x in range(-250, -234) for z in range(131, 142)] +
+        ["-246 96 133 1", "-246 96 138 1", "-246 96 134 131 0", "-246 96 137 131 2",
+         "-246 96 135 132 0", "-246 96 136 132 0",
+         "-243 96 137 1", "-243 96 136 131 2",
+         "-242 96 135 1", "-238 96 135 1", "-241 96 135 131 3", "-239 96 135 131 1", "-240 96 135 132 0",
+         "-237 97 137 1", "-237 96 137 1", "-237 97 136 106 4", "-237 96 136 106 4",
+         "-244 95 139 9", "-244 96 139 111 0"])),
     # RenderPainting and RenderItemFrame on a wall: four paintings, framed
     # items as sprites and a block in each rotation, and an empty frame.
     "hanging": dict(seed=12345, time=6000, pos=(-242.5, 97.0, 131.5), look=(0.0, 5.0), setblock=";".join(

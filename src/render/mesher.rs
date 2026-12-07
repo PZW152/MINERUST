@@ -1530,6 +1530,9 @@ fn shaped(cx: &Ctx, out: &mut Vec<Vertex>, id: u8, meta: i32, x: i32, y: i32, z:
             block::LEVER => {
                 rb::Rb::new(cx, out, id, meta).render_block_lever(x, y, z);
             }
+            block::TRIPWIRE_HOOK => {
+                rb::Rb::new(cx, out, id, meta).render_block_tripwire_source(x, y, z);
+            }
             block::UNPOWERED_REPEATER | block::POWERED_REPEATER => {
                 rb::Rb::new(cx, out, id, meta).render_block_repeater(x, y, z);
             }
