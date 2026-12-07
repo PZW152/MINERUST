@@ -122,71 +122,37 @@ pub fn tick_fireball(
         f.pos[1] + f.motion[1],
         f.pos[2] + f.motion[2],
     ];
-    // rayTraceBlocks against collision boxes, in small steps
-    let steps = ((f.motion[0].abs() + f.motion[1].abs() + f.motion[2].abs()) * 8.0)
-        .ceil()
-        .max(1.0) as i32;
-    let mut block_hit = None;
-    let mut prev_cell = [
-        math::floor_double(from[0]),
-        math::floor_double(from[1]),
-        math::floor_double(from[2]),
-    ];
-    for i in 1..=steps {
-        let t = i as f64 / steps as f64;
-        let p = [
-            from[0] + (to[0] - from[0]) * t,
-            from[1] + (to[1] - from[1]) * t,
-            from[2] + (to[2] - from[2]) * t,
-        ];
-        let c = [
-            math::floor_double(p[0]),
-            math::floor_double(p[1]),
-            math::floor_double(p[2]),
-        ];
-        let id = w.peek_block(c[0], c[1], c[2]);
-        if id != block::AIR && block::collision_box(id, w.peek_meta(c[0], c[1], c[2])).is_some() {
-            let side = [
-                prev_cell[0] - c[0],
-                prev_cell[1] - c[1],
-                prev_cell[2] - c[2],
-            ];
-            block_hit = Some((c, side, t));
-            break;
-        }
-        prev_cell = c;
-    }
-    let reach_t = block_hit.map_or(1.0, |b| b.2);
-    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    let mut best: Option<(Impact, f64)> = None;
+    // World.rayTraceBlocks(here, here + motion): the line ends at a block hit
+    let block_hit = crate::entity::raytrace::ray_trace_blocks(w, from, to, false, false, false);
+    let end = block_hit.map_or(to, |h| h.vec);
     let grow = |b: &Aabb| Aabb {
         min: [b.min[0] - 0.3, b.min[1] - 0.3, b.min[2] - 0.3],
         max: [b.max[0] + 0.3, b.max[1] + 0.3, b.max[2] + 0.3],
     };
-    // the shooter is safe for its first 25 ticks
+    let dist = |v: [f64; 3]| ((v[0] - from[0]).powi(2) + (v[1] - from[1]).powi(2) + (v[2] - from[2]).powi(2)).sqrt();
+    // the nearest entity whose box, grown by 0.3, the line crosses
+    // (calculateIntercept); the shooter only after 25 ticks in the air
+    let mut best: Option<(Impact, f64)> = None;
     if player.attackable && !(f.by_player && f.ticks < 25) {
-        if let Some(t) = ray_box(from, d, &grow(&player.bb())) {
-            if t <= reach_t {
-                best = Some((Impact::Player, t));
-            }
+        if let Some(v) = crate::entity::raytrace::calculate_intercept(&grow(&player.bb()), from, end) {
+            best = Some((Impact::Player, dist(v)));
         }
     }
     for m in mobs {
-        if m.health <= 0.0
-            || (m.id == f.shooter && f.ticks < 25)
-            || m.kind == Kind::EnderCrystal && false
-        {
+        if m.health <= 0.0 || (m.id == f.shooter && f.ticks < 25) {
             continue;
         }
-        if let Some(t) = ray_box(from, d, &grow(&m.bb)) {
-            if t <= reach_t && best.as_ref().map_or(true, |b| t < b.1) {
-                best = Some((Impact::Mob(m.id), t));
+        if let Some(v) = crate::entity::raytrace::calculate_intercept(&grow(&m.bb), from, end) {
+            let d = dist(v);
+            if best.as_ref().map_or(true, |b| d < b.1 || b.1 == 0.0) {
+                best = Some((Impact::Mob(m.id), d));
             }
         }
     }
+    const SIDE: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
     let impact = match best {
-        Some((i, t)) => Some((i, t)),
-        None => block_hit.map(|(c, s, t)| (Impact::Block(c, s), t)),
+        Some((i, _)) => Some(i),
+        None => block_hit.map(|h| Impact::Block([h.x, h.y, h.z], SIDE[(h.side as usize).min(5)])),
     };
     let at = f.pos;
     f.pos = to;
@@ -196,7 +162,8 @@ pub fn tick_fireball(
         f.motion[k] += f.acc[k];
         f.motion[k] *= factor;
     }
-    impact.map(|(i, t)| (i, [at[0] + d[0] * t, at[1] + d[1] * t, at[2] + d[2] * t]))
+    // onImpact runs before the move: the blast is where the ball was
+    impact.map(|i| (i, at))
 }
 
 /// `EntityGhast.updateEntityActionState`
