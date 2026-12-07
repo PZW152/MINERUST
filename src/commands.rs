@@ -1355,7 +1355,7 @@ mod tests {
         sim.step(&[look.clone()], &mut Vec::new());
         let mut r = JavaRandom::new(1);
         let g = sim.mobs.spawn(Kind::Ghast, [feet[0], feet[1], feet[2] - 20.0], 0.0, &mut r);
-        let mut ball = Fireball::new(&mut JavaRandom::new(2), g, [feet[0], feet[1] + 0.5, feet[2] - 2.0], [0.0, 0.0, 1.0], false);
+        let mut ball = Fireball::new(g, [feet[0], feet[1] + 0.5, feet[2] - 2.0], [0.0, 0.0, 1.0], false);
         assert!(ball.deflect(180.0, 0.0));
         sim.mobs.fireballs.push(ball);
         let mut sent_back = false;

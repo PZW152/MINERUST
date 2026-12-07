@@ -3513,7 +3513,6 @@ fn attack_entity(m: &mut Mob, t: Target, v: &View, dist: f32, cx: &mut Cx) {
                         let at = [m.pos[0], m.pos[1] + (m.height() / 2.0) as f64 + 0.5, m.pos[2]];
                         let id = m.id;
                         cx.balls.push(super::nether::Fireball::new(
-                            &mut m.rand,
                             id,
                             at,
                             [dx + g1, dy, dz + g2],

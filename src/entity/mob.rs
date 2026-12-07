@@ -490,6 +490,9 @@ pub struct Mob {
     pub jockey: Option<(Kind, bool)>,
     /// `EntityChicken.func_152117_i`: carrying a chicken jockey.
     pub chicken_jockey: bool,
+    /// `EntityGhast.targetedEntity` (the player) and `aggroCooldown`.
+    pub ghast_target: bool,
+    pub aggro_cooldown: i32,
     /// `EntityWolf`: begging (data watcher 19), `isWet`, `isShaking`,
     /// `prevTimeWolfIsShaking` and `timeWolfIsShaking`.
     pub begging: bool,
@@ -967,6 +970,8 @@ impl Mob {
             mount: None,
             jockey: None,
             chicken_jockey: false,
+            ghast_target: false,
+            aggro_cooldown: 0,
             begging: false,
             wolf_wet: false,
             wolf_shaking: false,

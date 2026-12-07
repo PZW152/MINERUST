@@ -74,14 +74,12 @@ impl Fireball {
         true
     }
 
-    /// `new EntityFireball(world, shooter, ax, ay, az)` placed at `pos`.
-    pub fn new(
-        r: &mut JavaRandom,
-        shooter: u32,
-        pos: [f64; 3],
-        dir: [f64; 3],
-        small: bool,
-    ) -> Fireball {
+    /// `new EntityFireball(world, shooter, ax, ay, az)` placed at `pos`. The
+    /// spread comes from the fireball's own random (`Entity.rand`, a
+    /// `new Random()`), not the shooter's.
+    pub fn new(shooter: u32, pos: [f64; 3], dir: [f64; 3], small: bool) -> Fireball {
+        let seed = (crate::util::math::math_random() * (1u64 << 48) as f64) as i64;
+        let r = &mut JavaRandom::new(seed);
         let mut a = dir;
         for v in &mut a {
             *v += r.next_gaussian() * 0.4;
@@ -255,7 +253,21 @@ pub fn ghast(
             m.waypoint = m.pos;
         }
     }
-    let near = player.attackable && m.dist2(player.feet) < 64.0 * 64.0;
+    // the target: dropped once dead; looked for again (100 blocks) when
+    // there is none or every 20 ticks, kept meanwhile even if the player
+    // turns invulnerable
+    if m.ghast_target && !player.alive {
+        m.ghast_target = false;
+    }
+    let c = m.aggro_cooldown;
+    m.aggro_cooldown -= 1;
+    if !m.ghast_target || c <= 0 {
+        m.ghast_target = super::ai::vulnerable_player_within(m, player, 100.0);
+        if m.ghast_target {
+            m.aggro_cooldown = 20;
+        }
+    }
+    let near = m.ghast_target && m.dist2(player.feet) < 64.0 * 64.0;
     if near {
         let dx = player.feet[0] - m.pos[0];
         let dy = player.feet[1] + 0.9 - (m.pos[1] + 2.0);
@@ -286,7 +298,7 @@ pub fn ghast(
                     m.pos[1] + 2.0 + 0.5,
                     m.pos[2] + look[2] * 4.0,
                 ];
-                balls.push(Fireball::new(&mut m.rand, m.id, at, [dx, dy, dz], false));
+                balls.push(Fireball::new(m.id, at, [dx, dy, dz], false));
                 m.fuse = -40;
             }
         } else if m.fuse > 0 {

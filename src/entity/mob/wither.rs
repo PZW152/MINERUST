@@ -83,7 +83,7 @@ impl Mob {
         out.sounds.push(("mob.wither.shoot", self.pos, 2.0, p));
         let from = [self.head_x(head), self.head_y(head), self.head_z(head)];
         let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-        let mut f = Fireball::new(&mut self.rand, self.id, from, d, false);
+        let mut f = Fireball::new(self.id, from, d, false);
         f.wither = if blue { 2 } else { 1 };
         balls.push(f);
     }
