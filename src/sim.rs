@@ -601,6 +601,10 @@ pub struct Sim {
     /// `Entity.portalCounter` and `timeUntilPortal`.
     portal_ticks: i32,
     portal_cooldown: i32,
+    /// `teleportDirection` of the player (`setInPortal`), and where the
+    /// player stood last tick, which gives it.
+    portal_dir: i32,
+    portal_last_feet: [f64; 3],
     /// Player positions are stale until the client confirms a dimension change.
     await_ack: bool,
     /// The world directory (the overworld's).
@@ -836,6 +840,8 @@ impl Sim {
             parked: Vec::new(),
             teleport_rand: JavaRandom::new(seed),
             portal_ticks: 0,
+            portal_dir: 0,
+            portal_last_feet: [0.0; 3],
             portal_cooldown: 0,
             await_ack: false,
             base_dir: cfg.save_dir.clone(),
@@ -3564,7 +3570,23 @@ impl Sim {
             return;
         }
         let (feet, _) = self.play.player;
+        let last = std::mem::replace(&mut self.portal_last_feet, feet);
         let contact = crate::dimension::portal_contact(&mut self.world, feet);
+        if contact == Some(block::PORTAL) && self.portal_cooldown <= 0 {
+            // setInPortal: Direction.getMovementDirection of this tick's step
+            let (dx, dz) = (last[0] - feet[0], last[2] - feet[2]);
+            self.portal_dir = if (dx as f32).abs() > (dz as f32).abs() {
+                if dx > 0.0 {
+                    1
+                } else {
+                    3
+                }
+            } else if dz > 0.0 {
+                2
+            } else {
+                0
+            };
+        }
         match contact {
             Some(block::END_PORTAL) => {
                 // BlockEndPortal.onEntityCollidedWithBlock
@@ -3917,20 +3939,20 @@ impl Sim {
             pos[0] = (pos[0] * k).clamp(-29999872.0, 29999872.0);
             pos[2] = (pos[2] * k).clamp(-29999872.0, 29999872.0);
             self.load_around(pos);
-            match crate::dimension::find_portal(&mut self.world, pos, yaw) {
-                Some((p, y)) => {
-                    pos = p;
-                    new_yaw = y;
-                }
-                None => {
-                    let mut r = std::mem::replace(&mut self.teleport_rand, JavaRandom::new(0));
-                    crate::dimension::make_portal(&mut self.world, &mut r, pos);
-                    self.teleport_rand = r;
-                    if let Some((p, y)) = crate::dimension::find_portal(&mut self.world, pos, yaw) {
-                        pos = p;
-                        new_yaw = y;
-                    }
-                }
+            // Teleporter.placeInPortal with the player's teleportDirection
+            {
+                let mut r = std::mem::replace(&mut self.teleport_rand, JavaRandom::new(0));
+                let (p, y, _) = crate::dimension::place_entity(
+                    &mut self.world,
+                    &mut r,
+                    pos,
+                    yaw,
+                    self.portal_dir,
+                    [0.0; 3],
+                );
+                self.teleport_rand = r;
+                pos = p;
+                new_yaw = y;
             }
         }
         self.play.player = (pos, new_yaw);
