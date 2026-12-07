@@ -7,6 +7,7 @@ mod audio;
 mod block;
 mod book;
 mod chat;
+mod chat_json;
 mod compat;
 mod container;
 mod crafting;

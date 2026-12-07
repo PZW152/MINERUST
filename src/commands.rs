@@ -144,7 +144,7 @@ fn block_by_text(s: &str, notes: &mut Vec<ChatMsg>) -> Result<u16, Fail> {
 }
 
 /// The commands `help` lists, by name, with their usage key.
-const COMMANDS: [(&str, &str); 26] = [
+const COMMANDS: [(&str, &str); 27] = [
     ("achievement", "commands.achievement.usage"),
     ("clear", "commands.clear.usage"),
     ("difficulty", "commands.difficulty.usage"),
@@ -164,6 +164,7 @@ const COMMANDS: [(&str, &str); 26] = [
     ("spawnpoint", "commands.spawnpoint.usage"),
     ("summon", "commands.summon.usage"),
     ("tell", "commands.message.usage"),
+    ("tellraw", "commands.tellraw.usage"),
     ("testfor", "commands.testfor.usage"),
     ("testforblock", "commands.testforblock.usage"),
     ("time", "commands.time.usage"),
@@ -290,7 +291,7 @@ pub fn tab_complete(text: &str) -> Vec<String> {
         let item_names = || ITEM_NAMES.iter().map(|e| e.1).collect::<Vec<_>>();
         let block_names = || BLOCK_NAMES.iter().map(|e| e.1).collect::<Vec<_>>();
         match words[0].to_lowercase().as_str() {
-            "clear" | "effect" | "enchant" | "testfor" | "tell" | "msg" | "w" if n == 1 => {
+            "clear" | "effect" | "enchant" | "testfor" | "tell" | "msg" | "w" | "tellraw" if n == 1 => {
                 matching_last(a, &players)
             }
             "playsound" if n == 2 => matching_last(a, &players),
@@ -1067,6 +1068,22 @@ impl Sim {
                 }
                 // the only player is the sender
                 return Err(fail("commands.message.sameTarget", vec![]));
+            }
+            // CommandMessageRaw: a JSON chat component to a player
+            "tellraw" => {
+                if a.len() < 2 {
+                    return Err(usage("commands.tellraw.usage"));
+                }
+                if a[0] != PLAYER_NAME && a[0] != "@p" {
+                    return Err(fail("commands.generic.player.notFound", vec![]));
+                }
+                let raw = a[1..].join(" ");
+                let lang = crate::lang::shared();
+                let text = crate::chat_json::parse(&raw)
+                    .and_then(|j| crate::chat_json::formatted(&j, &lang))
+                    .map_err(|e| fail("commands.tellraw.jsonException", vec![e]))?;
+                // the formatted text as it is (a pattern with no key)
+                out.push(ChatMsg::tr("%s", vec![text]));
             }
             _ => return Err(fail("commands.generic.notFound", vec![])),
         }
