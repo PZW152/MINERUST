@@ -197,7 +197,7 @@ fn block_cube_tinted(
     brightness: f32,
 ) {
     for (face, corners, uvs, shade) in FACES {
-        let shade = shade * brightness;
+        let shade = item_shade(m, SIDE_NORMALS[face], shade) * brightness;
         let Some(t) = atlas.tile(id, meta as u8, face) else {
             continue;
         };
@@ -230,6 +230,40 @@ thread_local! {
     /// (`Minecraft.getSystemTime`) they scroll by.
     static GLINT: std::cell::RefCell<Vec<Vertex>> = const { std::cell::RefCell::new(Vec::new()) };
     static GLINT_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+thread_local! {
+    /// `RenderHelper.enableStandardItemLighting`'s two light directions,
+    /// in the space the item is drawn in, while one is lit by them (the
+    /// first-person item); `None` keeps the fixed face shades.
+    static ITEM_LIGHTS: std::cell::Cell<Option<[[f32; 3]; 2]>> = const { std::cell::Cell::new(None) };
+}
+
+/// The normal of each side (0 down .. 5 east).
+const SIDE_NORMALS: [[f32; 3]; 6] = [
+    [0.0, -1.0, 0.0],
+    [0.0, 1.0, 0.0],
+    [0.0, 0.0, -1.0],
+    [0.0, 0.0, 1.0],
+    [-1.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0],
+];
+
+/// The brightness of a face with normal `n` under `m`: the standard item
+/// lighting (0.4 ambient, 0.6 diffuse from each light) when it is on, else
+/// the fixed shade. Unclamped: GL clamps each channel of the lit colour,
+/// so a tinted face (the grass top) can take more than 1.
+fn item_shade(m: &Mat4, n: [f32; 3], fixed: f32) -> f32 {
+    match ITEM_LIGHTS.with(|c| c.get()) {
+        None => fixed,
+        Some(l) => {
+            let t = transform(m, [n[0], n[1], n[2], 0.0]);
+            let len = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt().max(1e-6);
+            let t = [t[0] / len, t[1] / len, t[2] / len];
+            let d = |v: [f32; 3]| (t[0] * v[0] + t[1] * v[1] + t[2] * v[2]).max(0.0);
+            (0.4 + 0.6 * (d(l[0]) + d(l[1])))
+        }
+    }
 }
 
 thread_local! {
@@ -360,7 +394,8 @@ fn extruded(
             255,
         ]
     };
-    let mut quad = |p: [[f32; 3]; 4], uv: [[f32; 2]; 4], s: f32| {
+    let mut quad = |p: [[f32; 3]; 4], uv: [[f32; 2]; 4], (n, fixed): ([f32; 3], f32)| {
+        let s = item_shade(m, n, fixed);
         for k in 0..4 {
             let o = transform(m, [p[k][0], p[k][1], p[k][2], 1.0]);
             out.push(Vertex {
@@ -381,7 +416,7 @@ fn extruded(
             [0.0, 1.0, 0.0],
         ],
         [[u1, v1], [u0, v1], [u0, v0], [u1, v0]],
-        1.0,
+        ([0.0, 0.0, 1.0], 1.0),
     );
     quad(
         [
@@ -391,7 +426,7 @@ fn extruded(
             [0.0, 0.0, -thickness],
         ],
         [[u1, v0], [u0, v0], [u0, v1], [u1, v1]],
-        0.8,
+        ([0.0, 0.0, -1.0], 0.8),
     );
     // One strip per texel column and row for the edges.
     let n = 16;
@@ -406,7 +441,7 @@ fn extruded(
                 [f, 1.0, -thickness],
             ],
             [[u, v1], [u, v1], [u, v0], [u, v0]],
-            0.6,
+            ([-1.0, 0.0, 0.0], 0.6),
         );
         let f2 = (i + 1) as f32 / n as f32;
         quad(
@@ -417,7 +452,7 @@ fn extruded(
                 [f2, 0.0, -thickness],
             ],
             [[u, v0], [u, v0], [u, v1], [u, v1]],
-            0.6,
+            ([1.0, 0.0, 0.0], 0.6),
         );
         let v = v1 + (v0 - v1) * f - (v1 - v0) / 32.0;
         quad(
@@ -428,7 +463,7 @@ fn extruded(
                 [0.0, f2, -thickness],
             ],
             [[u1, v], [u0, v], [u0, v], [u1, v]],
-            0.9,
+            ([0.0, 1.0, 0.0], 0.9),
         );
         quad(
             [
@@ -438,7 +473,7 @@ fn extruded(
                 [1.0, f, -thickness],
             ],
             [[u0, v], [u1, v], [u1, v], [u0, v]],
-            0.9,
+            ([0.0, -1.0, 0.0], 0.9),
         );
     }
 }
@@ -475,7 +510,7 @@ fn item_block(
     };
     let mm = mul(m, &pre);
     for f in faces {
-        let shade = [0.5f32, 1.0, 0.8, 0.8, 0.6, 0.6][f.side];
+        let shade = item_shade(&mm, SIDE_NORMALS[f.side], [0.5f32, 1.0, 0.8, 0.8, 0.6, 0.6][f.side]);
         for mut v in f.v {
             let o = transform(&mm, [v.pos[0], v.pos[1], v.pos[2], 1.0]);
             v.pos = [o[0], o[1], o[2]];
@@ -1215,7 +1250,10 @@ pub fn hand(
                 }
             }
             let m = mul(&lag, &m);
+            // ItemRenderer.renderItemInFirstPerson lights the item
+            ITEM_LIGHTS.with(|c| c.set(Some(lights)));
             render_item(out, atlas, s, &m, l);
+            ITEM_LIGHTS.with(|c| c.set(None));
         }
         None => {
             let f6 = (f5 * pi).sin();

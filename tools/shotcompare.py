@@ -228,6 +228,10 @@ SCENES = {
          "-242 96 135 1", "-238 96 135 1", "-241 96 135 131 3", "-239 96 135 131 1", "-240 96 135 132 0",
          "-237 97 137 1", "-237 96 137 1", "-237 97 136 106 4", "-237 96 136 106 4",
          "-244 95 139 9", "-244 96 139 111 0"])),
+    # ItemRenderer.renderItemInFirstPerson under enableStandardItemLighting: a sword and a block in hand
+    "held_sword": dict(seed=12345, time=6000, hud=True, give="276:0", pos=(-242.5, 97.0, 131.5), look=(0.0, 10.0)),
+    "held_block": dict(seed=12345, time=6000, hud=True, give="2:0", pos=(-242.5, 97.0, 131.5), look=(0.0, 10.0)),
+    "held_stone": dict(seed=12345, time=6000, hud=True, give="1:0", pos=(-242.5, 97.0, 131.5), look=(0.0, 10.0)),
     # RenderPainting and RenderItemFrame on a wall: four paintings, framed
     # items as sprites and a block in each rotation, and an empty frame.
     "hanging": dict(seed=12345, time=6000, pos=(-242.5, 97.0, 131.5), look=(0.0, 5.0), setblock=";".join(
@@ -279,7 +283,8 @@ def run_vanilla(cp: str, classes: Path, scene: dict, png: Path, game: Path):
            "--userProperties", "{}", "--userType", "legacy",
            "--width", str(WIDTH), "--height", str(HEIGHT)]
     with open(game / "harness.log", "w", encoding="utf-8") as log:
-        subprocess.run(cmd, cwd=game, stdout=log, stderr=subprocess.STDOUT, timeout=300)
+        genv = dict(os.environ, SHOT_GIVE=scene["give"]) if scene.get("give") else None
+        subprocess.run(cmd, cwd=game, stdout=log, stderr=subprocess.STDOUT, timeout=300, env=genv)
 
 
 def run_minerust(exe: Path, scene: dict, png: Path, game: Path):
@@ -298,6 +303,8 @@ def run_minerust(exe: Path, scene: dict, png: Path, game: Path):
     # updates is worked off (the vanilla harness sets them later in the
     # world's life), and count the settle time from there
     env = dict(os.environ, MINERUST_DRAIN="1") if scene.get("drain") else None
+    if scene.get("give"):
+        cmd[-3:-3] = ["--give", scene["give"] + ":1"]
     with open(game / "minerust.log", "w", encoding="utf-8") as log:
         subprocess.run(cmd, cwd=game, stdout=log, stderr=subprocess.STDOUT, timeout=300, env=env)
 

@@ -153,6 +153,15 @@ public class ShotHarness {
                             net.minecraft.block.Block.getBlockById(Integer.parseInt(t[3])),
                             t.length > 4 ? Integer.parseInt(t[4]) : 0, 3);
                 }
+                // SHOT_GIVE=id:meta: that item in the player's first hotbar slot, selected
+                String give = System.getenv("SHOT_GIVE");
+                if (give != null && !give.isEmpty()) {
+                    String[] g = give.split(":");
+                    EntityPlayerMP gp = (EntityPlayerMP) server.getConfigurationManager().playerEntityList.get(0);
+                    gp.inventory.setInventorySlotContents(0, new net.minecraft.item.ItemStack(net.minecraft.item.Item.getItemById(Integer.parseInt(g[0])), 1, g.length > 1 ? Integer.parseInt(g[1]) : 0));
+                    gp.inventory.currentItem = 0;
+                    gp.inventoryContainer.detectAndSendChanges();
+                }
                 // paintings and item frames: "x y z dir P Title" / "x y z dir F id[:meta] rotation"
                 for (String cmd : hang.split(";")) {
                     String[] t = cmd.trim().split("\\s+");

@@ -109,7 +109,6 @@ AI：
 - [ ] 物品欄畫面裡玩家模型的盔甲光澤、方塊物品與第三人稱手持物的光澤（手持、掉落物、展示框中的平面物品已完成）；手持箱子與掉落箱子的模型
 - [ ] 粒子系統（`EffectRenderer` 與所有 `EntityFX`）逐類核對
 - [ ] 與原版截圖比對（`tools/shotcompare.py`）找到、還沒查原因的差異：
-  - 手持物品（第一人稱）仍用固定的面亮度，原版用 `RenderHelper.enableStandardItemLighting`（空手的手臂已改，見 `entities::hand`）
   - F3 的 `C:` 行（`f3` 場景）：同一位置原版 649/4624、F 924、E 3051，這裡 515、F 970、E 3139。先對照
     `RenderGlobal.markRenderersForNewPosition` 的渲染區塊格位置（原版不是以相機所在區塊為中心），再看哪些區塊算空的
 - [ ] 伺服器送給客戶端的範圍（F3 對照找到）：渲染距離 8 時原版客戶端有 289 個區塊（`PlayerManager`，17×17），這裡 441 個
