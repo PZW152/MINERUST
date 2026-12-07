@@ -82,7 +82,6 @@ AI：
       活塞推動或被方塊壓到時的判定只靠每 100 tick 的 `onValidSurface`（與原版相同，但未逐一比對）
 - [ ] 命名牌的剩餘部分：死亡訊息與聊天裡的生物名稱還不用自訂名字（`getCommandSenderName`）；名字標籤畫在實體之後而非
       `renderEntities` 當中（只影響與半透明方塊的混色順序）
-- [ ] 特殊配方：書本複製
 - [ ] 物品名稱與說明一律由 `en_US.lang` 取得（藥水前綴與後綴、附魔書等）
 
 實體：
@@ -91,7 +90,7 @@ AI：
 - [ ] 掉落物改為客戶端自行模擬（原版客戶端也跑 `EntityItem.onUpdate`，伺服器每 20 tick 校正）
 
 介面：
-- [ ] 書的剩餘部分：書本複製配方（`RecipeBookCloning`）、`generation` 標籤、在講台以外由指令給的書的格式碼檢查
+- [ ] 書的剩餘部分：`generation` 標籤、在講台以外由指令給的書的格式碼檢查
 - [ ] 統計與成就：已有統計檔（`stats/<uuid>.json`，`src/stats.rs`）、成就樹、成就提示框（`GuiAchievement`）與
       「Taking Inventory」。待做：一般統計尚缺 leaveGame、騎乘距離、殺玩家、用弓箭等間接方式的擊殺、創造模式與非放置類的使用次數、統計頁的欄位排序與圖示說明；成就畫面的滾輪縮放（`GuiAchievements` 已完成，縮放固定為 1）；`/achievement give` 只接受成就，不接受一般統計（`StatList.getOneShotStat`）
 - [ ] 資源包、使用統計（Snooper）、直播畫面

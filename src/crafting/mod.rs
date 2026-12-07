@@ -121,6 +121,7 @@ impl Recipe {
                 }
                 left.is_empty()
             }
+            Recipe::Special("RecipeBookCloning") => book_cloning(g).is_some(),
             Recipe::Special("RecipesMapCloning") => map_cloning(g).is_some(),
             Recipe::Special("RecipesMapExtending") => map_extending(g).is_some(),
             Recipe::Special("RecipesArmorDyes") => armor_dyes(g).is_some(),
@@ -137,6 +138,7 @@ impl Recipe {
             Recipe::Shaped { out, .. } | Recipe::Shapeless { out, .. } => {
                 Some(Stack::new(out.0, out.1, out.2))
             }
+            Recipe::Special("RecipeBookCloning") => book_cloning(g),
             Recipe::Special("RecipesMapCloning") => map_cloning(g),
             Recipe::Special("RecipesMapExtending") => map_extending(g),
             Recipe::Special("RecipesArmorDyes") => armor_dyes(g),
@@ -313,6 +315,33 @@ const FILLED_MAP: ItemId = 358;
 const EMPTY_MAP: ItemId = 395;
 
 /// `RecipesMapCloning`: one filled map and some empty maps.
+/// `RecipeBookCloning`: one written book and some book and quills give
+/// that many copies and the original (its whole tag, title, pages and
+/// name, copied).
+fn book_cloning(g: &Grid) -> Option<Stack> {
+    let mut n = 0;
+    let mut book: Option<Stack> = None;
+    for i in 0..g.len() {
+        if let Some(s) = g.slot(i) {
+            if s.id == 387 {
+                if book.is_some() {
+                    return None;
+                }
+                book = Some(s);
+            } else if s.id == 386 {
+                n += 1;
+            } else {
+                return None;
+            }
+        }
+    }
+    let b = book?;
+    if n == 0 || b.nbt().is_none() {
+        return None;
+    }
+    Some(Stack { count: n + 1, ..b })
+}
+
 fn map_cloning(g: &Grid) -> Option<Stack> {
     let mut n = 0;
     let mut map: Option<Stack> = None;
@@ -470,6 +499,26 @@ mod tests {
     }
 
     /// Against `tools/DyeHarness.java`.
+    #[test]
+    fn written_books_are_copied() {
+        let book = Stack::new(387, 0, 1).edit_tag(|t| {
+            t.set("title", crate::world::anvil::Nbt::String("Notes".into()));
+        });
+        let mut cells = vec![None; 9];
+        cells[0] = Some(book);
+        cells[4] = Some(Stack::new(386, 0, 1));
+        cells[8] = Some(Stack::new(386, 0, 1));
+        let got = find_matching(&Grid { cells: &cells, width: 3 }).expect("a recipe");
+        assert_eq!((got.id, got.count), (387, 3));
+        assert_eq!(got.tag, book.tag);
+        // two written books, or no book and quill, do not match
+        cells[4] = Some(book);
+        assert!(find_matching(&Grid { cells: &cells, width: 3 }).is_none());
+        cells[4] = None;
+        cells[8] = None;
+        assert!(find_matching(&Grid { cells: &cells, width: 3 }).is_none());
+    }
+
     #[test]
     fn armor_dyes_match_the_game() {
         for l in include_str!("../../tools/dyes_1710.txt").lines() {
