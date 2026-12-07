@@ -11204,6 +11204,24 @@ mod tests {
         assert!(m.time_until_portal > 0);
     }
 
+    /// BlockFlowerPot / BlockSkull.breakBlock: removed otherwise than by
+    /// digging, a pot drops its plant and a head its kind.
+    #[test]
+    fn pots_and_heads_drop_when_removed() {
+        use crate::play::Tile;
+        let (mut sim, x, y, z) = redstone_sim();
+        sim.world.set_block(x, y + 1, z, block::FLOWER_POT, 2, 3);
+        sim.play.tiles.insert([x, y + 1, z], Tile::FlowerPot { item: 6, data: 2 });
+        sim.world.set_block(x + 2, y + 1, z, block::SKULL, 1, 3);
+        sim.play.tiles.insert([x + 2, y + 1, z], Tile::Skull { kind: 4, rot: 0 });
+        sim.step(&[Command::Break([x, y + 1, z]), Command::Break([x + 2, y + 1, z])], &mut Vec::new());
+        sim.step(&[], &mut Vec::new());
+        let got: Vec<(u16, i32)> = sim.play.items.iter().map(|i| (i.stack.id, i.stack.meta)).collect();
+        assert!(got.contains(&(6, 2)), "{got:?}");
+        assert!(got.contains(&(397, 4)), "{got:?}");
+        assert!(sim.play.tiles.get(&[x, y + 1, z]).is_none());
+    }
+
     /// EntityCreeper.onDeath: a creeper killed by a skeleton drops a record.
     #[test]
     fn creeper_shot_by_skeleton_drops_a_record() {

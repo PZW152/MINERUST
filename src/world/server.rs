@@ -2102,6 +2102,8 @@ impl ServerWorld {
                 | block::HOPPER
                 | block::BREWING_STAND
                 | block::JUKEBOX
+                | block::SKULL
+                | block::FLOWER_POT
         ) {
             self.broken_containers.push([x, y, z]);
         }

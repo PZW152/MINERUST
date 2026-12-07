@@ -1008,9 +1008,30 @@ impl Play {
                 Some(Tile::Hopper { .. }) => id == block::HOPPER,
                 Some(Tile::Brewing { .. }) => id == block::BREWING_STAND,
                 Some(Tile::Jukebox { .. }) => id == block::JUKEBOX,
+                Some(Tile::Skull { .. }) => id == block::SKULL,
+                Some(Tile::FlowerPot { .. }) => id == block::FLOWER_POT,
                 _ => true,
             };
             if kept {
+                continue;
+            }
+            // BlockSkull.breakBlock: the head of its kind, whoever broke it
+            // (a creative player's hit leaves no tile entity by now);
+            // BlockFlowerPot.breakBlock: the plant
+            let own = match self.tiles.get(&p) {
+                Some(Tile::Skull { kind, .. }) => Some(Some(Stack::new(397, *kind, 1))),
+                Some(Tile::FlowerPot { item, data }) => {
+                    Some((*item > 0).then(|| Stack::new(*item as ItemId, *data, 1)))
+                }
+                _ => None,
+            };
+            if let Some(drop) = own {
+                self.tiles.remove(&p);
+                if let Some(s) = drop {
+                    let mut rnd = std::mem::replace(&mut w.rand, JavaRandom::new(0));
+                    self.drop_at_block(s, p, &mut rnd);
+                    w.rand = rnd;
+                }
                 continue;
             }
             if matches!(self.tiles.get(&p), Some(Tile::Jukebox { .. })) {
