@@ -49,6 +49,15 @@ fn parse_int(s: &str, min: i32, max: i32) -> Result<i32, Fail> {
     Ok(v)
 }
 
+/// `Double.toString` for the numbers a message shows.
+fn jdouble(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e7 {
+        format!("{v:.1}")
+    } else {
+        format!("{v}")
+    }
+}
+
 fn parse_double(s: &str) -> Result<f64, Fail> {
     let v: f64 = s
         .parse()
@@ -144,7 +153,7 @@ fn block_by_text(s: &str, notes: &mut Vec<ChatMsg>) -> Result<u16, Fail> {
 }
 
 /// The commands `help` lists, by name, with their usage key.
-const COMMANDS: [(&str, &str); 27] = [
+const COMMANDS: [(&str, &str); 28] = [
     ("achievement", "commands.achievement.usage"),
     ("clear", "commands.clear.usage"),
     ("difficulty", "commands.difficulty.usage"),
@@ -162,6 +171,7 @@ const COMMANDS: [(&str, &str); 27] = [
     ("setblock", "commands.setblock.usage"),
     ("setworldspawn", "commands.setworldspawn.usage"),
     ("spawnpoint", "commands.spawnpoint.usage"),
+    ("spreadplayers", "commands.spreadplayers.usage"),
     ("summon", "commands.summon.usage"),
     ("tell", "commands.message.usage"),
     ("tellraw", "commands.tellraw.usage"),
@@ -1069,6 +1079,148 @@ impl Sim {
                 // the only player is the sender
                 return Err(fail("commands.message.sameTarget", vec![]));
             }
+            // CommandSpreadPlayers
+            "spreadplayers" => {
+                if a.len() < 6 {
+                    return Err(usage("commands.spreadplayers.usage"));
+                }
+                // clamp_coord with a NaN base: no ~
+                let centre = |s: &str| {
+                    if s.starts_with('~') {
+                        return Err(fail("commands.generic.num.invalid", vec!["NaN".into()]));
+                    }
+                    coord(0.0, s, -30_000_000, 30_000_000)
+                };
+                let cx = centre(a[0])?;
+                let cz = centre(a[1])?;
+                let min_d = |s: &str, min: f64| -> Result<f64, Fail> {
+                    let v = parse_double(s)?;
+                    if v < min {
+                        return Err(fail("commands.generic.double.tooSmall", vec![jdouble(v), jdouble(min)]));
+                    }
+                    Ok(v)
+                };
+                let spread = min_d(a[2], 0.0)?;
+                let range = min_d(a[3], spread + 1.0)?;
+                let teams = match a[4] {
+                    "true" | "1" => true,
+                    "false" | "0" => false,
+                    s => return Err(fail("commands.generic.boolean.invalid", vec![s.into()])),
+                };
+                let mut players = 0;
+                for n in &a[5..] {
+                    if *n != PLAYER_NAME && !matches!(*n, "@p" | "@a" | "@r") {
+                        return Err(fail("commands.generic.player.notFound", vec![]));
+                    }
+                    players += 1;
+                }
+                out.push(ChatMsg::tr(
+                    &format!("commands.spreadplayers.spreading.{}", if teams { "teams" } else { "players" }),
+                    vec![players.to_string(), jdouble(range), jdouble(cx), jdouble(cz), jdouble(spread)],
+                ));
+                // spread: a new Random; the players (or the one team of
+                // team-less players) get positions in the square
+                let count = if teams { 1 } else { players };
+                let seed = (crate::util::math::math_random() * (1u64 << 48) as f64) as i64;
+                let mut r = JavaRandom::new(seed);
+                let (x0, z0, x1, z1) = (cx - range, cz - range, cx + range, cz + range);
+                let rnd = |r: &mut JavaRandom, lo: f64, hi: f64| if lo >= hi { lo } else { r.next_double() * (hi - lo) + lo };
+                let mut pos: Vec<[f64; 2]> = (0..count).map(|_| [rnd(&mut r, x0, x1), rnd(&mut r, z0, z1)]).collect();
+                let dist = |p: [f64; 2], q: [f64; 2]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+                let mut again = true;
+                let mut least = f32::MAX as f64;
+                let mut i = 0;
+                while i < 10000 && again {
+                    again = false;
+                    least = f32::MAX as f64;
+                    for k in 0..pos.len() {
+                        let mut n = 0;
+                        let mut away = [0.0f64; 2];
+                        for o in 0..pos.len() {
+                            if o != k {
+                                let d = dist(pos[k], pos[o]);
+                                least = least.min(d);
+                                if d < spread {
+                                    n += 1;
+                                    away[0] += pos[o][0] - pos[k][0];
+                                    away[1] += pos[o][1] - pos[k][1];
+                                }
+                            }
+                        }
+                        if n > 0 {
+                            away[0] /= n as f64;
+                            away[1] /= n as f64;
+                            let len = crate::util::math::sqrt_double(away[0] * away[0] + away[1] * away[1]) as f64;
+                            if len > 0.0 {
+                                pos[k][0] -= away[0] / len;
+                                pos[k][1] -= away[1] / len;
+                            } else {
+                                pos[k] = [rnd(&mut r, x0, x1), rnd(&mut r, z0, z1)];
+                            }
+                            again = true;
+                        }
+                        // clamp to the square
+                        let p = &mut pos[k];
+                        let mut clamped = false;
+                        if p[0] < x0 {
+                            p[0] = x0;
+                            clamped = true;
+                        } else if p[0] > x1 {
+                            p[0] = x1;
+                            clamped = true;
+                        }
+                        if p[1] < z0 {
+                            p[1] = z0;
+                            clamped = true;
+                        } else if p[1] > z1 {
+                            p[1] = z1;
+                            clamped = true;
+                        }
+                        again |= clamped;
+                    }
+                    // isSafe looks at y 256 only (air: always safe)
+                    i += 1;
+                }
+                if i >= 10000 {
+                    return Err(fail(
+                        &format!("commands.spreadplayers.failure.{}", if teams { "teams" } else { "players" }),
+                        vec![pos.len().to_string(), jdouble(cx), jdouble(cz), format!("{least:.2}")],
+                    ));
+                }
+                // setPlayerPositions: each player on its position, the
+                // last one standing (one player here)
+                let p = pos[pos.len() - 1];
+                let (bx, bz) = (p[0].floor() as i32, p[1].floor() as i32);
+                let mut y = 257;
+                for k in (1..=256).rev() {
+                    if crate::block::material(self.world.block(bx, k, bz)) != crate::block::Material::Air {
+                        y = k + 1;
+                        break;
+                    }
+                }
+                self.teleport_to = Some([bx as f64 + 0.5, y as f64, bz as f64 + 0.5]);
+                self.splayer.e.fall_distance = 0.0;
+                out.push(ChatMsg::tr(
+                    &format!("commands.spreadplayers.success.{}", if teams { "teams" } else { "players" }),
+                    vec![pos.len().to_string(), jdouble(cx), jdouble(cz)],
+                ));
+                if pos.len() > 1 {
+                    let mut avg = 0.0;
+                    for k in 0..pos.len() {
+                        let mut m = f64::MAX;
+                        for o in 0..pos.len() {
+                            if o != k {
+                                m = m.min(dist(pos[k], pos[o]));
+                            }
+                        }
+                        avg += m;
+                    }
+                    out.push(ChatMsg::tr(
+                        &format!("commands.spreadplayers.info.{}", if teams { "teams" } else { "players" }),
+                        vec![format!("{:.2}", avg / players as f64), i.to_string()],
+                    ));
+                }
+            }
             // CommandMessageRaw: a JSON chat component to a player
             "tellraw" => {
                 if a.len() < 2 {
@@ -1224,6 +1376,31 @@ mod tests {
     /// and the levels through death.
     /// MinecraftServer.getPossibleCompletions and the commands'
     /// addTabCompletionOptions
+    /// CommandSpreadPlayers and CommandMessageRaw.
+    #[test]
+    fn spreadplayers_and_tellraw() {
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        let m = run(&mut sim, "/spreadplayers 40 -20 1 10 false Player");
+        assert_eq!(m[0].key, "commands.spreadplayers.spreading.players");
+        assert_eq!(m[0].args, vec!["1", "10.0", "40.5", "-19.5", "1.0"]);
+        assert_eq!(m.last().unwrap().key, "commands.spreadplayers.success.players");
+        let p = sim.play.player.0;
+        assert!((p[0] - 40.5).abs() <= 10.5 && (p[2] + 19.5).abs() <= 10.5, "{p:?}");
+        assert_eq!(run(&mut sim, "/spreadplayers ~ 0 1 10 false Player")[0].key, "commands.generic.num.invalid");
+        assert_eq!(run(&mut sim, "/spreadplayers 0 0 5 3 false Player")[0].key, "commands.generic.double.tooSmall");
+        let t = run(&mut sim, r#"/tellraw @p {"text":"hi","color":"gold"}"#);
+        assert_eq!((t[0].key.as_str(), t[0].args[0].as_str()), ("%s", "\u{a7}6hi\u{a7}r"));
+        assert_eq!(run(&mut sim, "/tellraw @p {oops")[0].key, "commands.tellraw.jsonException");
+    }
+
     #[test]
     fn tab_completion() {
         assert_eq!(tab_complete("/ga"), vec!["/gamemode", "/gamerule"]);
