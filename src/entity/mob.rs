@@ -1282,6 +1282,12 @@ impl Mob {
                 };
             }
             Kind::Villager => self.variant = world_rand.next_int_n(5),
+            // EntityOcelot.onSpawnWithEgg: one in seven brings two kittens
+            Kind::Ocelot => {
+                if world_rand.next_int_n(7) == 0 {
+                    self.jockey = Some((Kind::Ocelot, false));
+                }
+            }
             // EntitySpider.onSpawnWithEgg: one in a hundred brings a skeleton
             Kind::Spider => {
                 if world_rand.next_int_n(100) == 0 {
@@ -3570,6 +3576,19 @@ impl Mobs {
         let Some((kind, existing)) = self.list[i].jockey.take() else { return };
         let (pos, yaw) = (self.list[i].pos, self.list[i].yaw);
         match kind {
+            // the ocelot's two kittens: setLocationAndAngles(pos, yaw, 0),
+            // setGrowingAge(-24000), no onSpawnWithEgg of their own
+            Kind::Ocelot => {
+                for _ in 0..2 {
+                    let nid = self.next_id;
+                    self.next_id += 1;
+                    let seed = self.rand.next_long();
+                    let mut k = Mob::new(nid, Kind::Ocelot, pos, yaw, seed);
+                    k.growing_age = -24000;
+                    k.set_position(pos[0], pos[1], pos[2]);
+                    self.list.push(k);
+                }
+            }
             Kind::Skeleton => {
                 let nid = self.next_id;
                 self.next_id += 1;
