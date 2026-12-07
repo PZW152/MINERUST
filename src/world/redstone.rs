@@ -1910,7 +1910,7 @@ pub fn mobility(id: u8) -> i32 {
         | HEAVY_WEIGHTED_PRESSURE_PLATE
         | WOODEN_DOOR
         | IRON_DOOR => 1,
-        RAIL | GOLDEN_RAIL | DETECTOR_RAIL => 0,
+        RAIL | GOLDEN_RAIL | DETECTOR_RAIL | ACTIVATOR_RAIL => 0,
         _ => match block::material(id) {
             M::Water
             | M::Lava

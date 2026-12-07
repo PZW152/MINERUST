@@ -331,5 +331,142 @@ pub fn neighbour_changed(w: &mut ServerWorld, x: i32, y: i32, z: i32, src: u8) {
         if power_source && Rail::new(w, x, y, z).adjacent(w) == 3 {
             refresh_shape(w, x, y, z, false);
         }
+    } else if id == block::GOLDEN_RAIL || id == block::ACTIVATOR_RAIL {
+        powered_signal(w, id, x, y, z, m, shape);
     }
+}
+
+/// `BlockRailPowered.func_150048_a` (onRedstoneSignal): powered directly or
+/// along up to eight powered rails of the same kind, the rail switches
+/// its bit 8 and tells the blocks below (and above, on a slope).
+fn powered_signal(w: &mut ServerWorld, id: u8, x: i32, y: i32, z: i32, meta: i32, shape: i32) {
+    let on = w.indirectly_powered(x, y, z)
+        || powered_by_connected(w, id, x, y, z, meta, true, 0)
+        || powered_by_connected(w, id, x, y, z, meta, false, 0);
+    let changed = if on && meta & 8 == 0 {
+        w.set_meta(x, y, z, shape | 8, 3);
+        true
+    } else if !on && meta & 8 != 0 {
+        w.set_meta(x, y, z, shape, 3);
+        true
+    } else {
+        false
+    };
+    if changed {
+        w.notify_neighbours(x, y - 1, z, id);
+        if (2..=5).contains(&shape) {
+            w.notify_neighbours(x, y + 1, z, id);
+        }
+    }
+}
+
+/// `BlockRailPowered.func_150058_a` (isPoweredByConnectedRails): the next
+/// rail along the track, one way (`forward`) or the other, `depth` deep.
+#[allow(clippy::too_many_arguments)]
+fn powered_by_connected(
+    w: &mut ServerWorld,
+    id: u8,
+    mut x: i32,
+    mut y: i32,
+    mut z: i32,
+    meta: i32,
+    forward: bool,
+    depth: i32,
+) -> bool {
+    if depth >= 8 {
+        return false;
+    }
+    let mut shape = meta & 7;
+    let mut below_too = true;
+    match shape {
+        0 => {
+            if forward {
+                z += 1;
+            } else {
+                z -= 1;
+            }
+        }
+        1 => {
+            if forward {
+                x -= 1;
+            } else {
+                x += 1;
+            }
+        }
+        2 => {
+            if forward {
+                x -= 1;
+            } else {
+                x += 1;
+                y += 1;
+                below_too = false;
+            }
+            shape = 1;
+        }
+        3 => {
+            if forward {
+                x -= 1;
+                y += 1;
+                below_too = false;
+            } else {
+                x += 1;
+            }
+            shape = 1;
+        }
+        4 => {
+            if forward {
+                z += 1;
+            } else {
+                z -= 1;
+                y += 1;
+                below_too = false;
+            }
+            shape = 0;
+        }
+        5 => {
+            if forward {
+                z += 1;
+                y += 1;
+                below_too = false;
+            } else {
+                z -= 1;
+            }
+            shape = 0;
+        }
+        _ => {}
+    }
+    powered_by_rail(w, id, x, y, z, forward, depth, shape)
+        || below_too && powered_by_rail(w, id, x, y - 1, z, forward, depth, shape)
+}
+
+/// `BlockRailPowered.func_150057_a` (isPoweredByRail)
+#[allow(clippy::too_many_arguments)]
+fn powered_by_rail(
+    w: &mut ServerWorld,
+    id: u8,
+    x: i32,
+    y: i32,
+    z: i32,
+    forward: bool,
+    depth: i32,
+    axis: i32,
+) -> bool {
+    if w.block(x, y, z) != id {
+        return false;
+    }
+    let m = w.meta(x, y, z);
+    let s = m & 7;
+    if axis == 1 && (s == 0 || s == 4 || s == 5) {
+        return false;
+    }
+    if axis == 0 && (s == 1 || s == 2 || s == 3) {
+        return false;
+    }
+    if m & 8 != 0 {
+        if w.indirectly_powered(x, y, z) {
+            return true;
+        }
+        return powered_by_connected(w, id, x, y, z, m, forward, depth + 1);
+    }
+    false
 }

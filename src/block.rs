@@ -81,6 +81,7 @@ pub const DISPENSER: u8 = 23;
 pub const NOTEBLOCK: u8 = 25;
 pub const GOLDEN_RAIL: u8 = 27;
 pub const DETECTOR_RAIL: u8 = 28;
+pub const ACTIVATOR_RAIL: u8 = 157;
 pub const STICKY_PISTON: u8 = 29;
 pub const WEB: u8 = 30;
 pub const PISTON: u8 = 33;
@@ -203,7 +204,7 @@ pub fn is_stairs(id: u8) -> bool {
 /// `BlockRailBase` instances.
 #[inline]
 pub fn is_rail(id: u8) -> bool {
-    matches!(id, RAIL | GOLDEN_RAIL | DETECTOR_RAIL)
+    matches!(id, RAIL | GOLDEN_RAIL | DETECTOR_RAIL | ACTIVATOR_RAIL)
 }
 
 /// The block whose textures a stair block borrows (`BlockStairs.field_150149_b`)
@@ -729,7 +730,7 @@ fn build() -> [BlockInfo; 256] {
     // BlockEnchantmentTable: 0.75 high, setLightOpacity(0)
     t[ENCHANTING_TABLE as usize] = base(Shape::Boxes, M::Rock, false);
     t[WALL_SIGN as usize] = base(Shape::Sign, M::Wood, false);
-    for id in [RAIL, GOLDEN_RAIL, DETECTOR_RAIL] {
+    for id in [RAIL, GOLDEN_RAIL, DETECTOR_RAIL, ACTIVATOR_RAIL] {
         t[id as usize] = base(Shape::Rail, M::Circuits, false);
     }
     for id in [WHEAT, CARROTS, POTATOES] {
@@ -1331,6 +1332,13 @@ pub fn texture_name(id: u8, meta: u8, face: usize) -> Option<&'static str> {
                 "rail_detector_powered"
             } else {
                 "rail_detector"
+            }
+        }
+        ACTIVATOR_RAIL => {
+            if meta & 8 != 0 {
+                "rail_activator_powered"
+            } else {
+                "rail_activator"
             }
         }
         PISTON | STICKY_PISTON => {

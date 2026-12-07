@@ -539,6 +539,7 @@ pub fn display_name(s: &Stack) -> String {
             NOTEBLOCK => "Note Block".into(),
             GOLDEN_RAIL => "Powered Rail".into(),
             DETECTOR_RAIL => "Detector Rail".into(),
+            ACTIVATOR_RAIL => "Activator Rail".into(),
             STICKY_PISTON => "Sticky Piston".into(),
             WEB => "Cobweb".into(),
             PISTON => "Piston".into(),
@@ -696,7 +697,7 @@ pub fn hardness(id: u8) -> f32 {
         HOPPER => 3.0,
         DAYLIGHT_DETECTOR => 0.2,
         NOTEBLOCK | WOOL | SANDSTONE_STAIRS | QUARTZ_BLOCK => 0.8,
-        RAIL | GOLDEN_RAIL | DETECTOR_RAIL => 0.7,
+        RAIL | GOLDEN_RAIL | DETECTOR_RAIL | ACTIVATOR_RAIL => 0.7,
         PISTON
         | STICKY_PISTON
         | LEVER
@@ -1089,7 +1090,7 @@ pub fn drops(id: u8, meta: i32, r: &mut JavaRandom) -> Vec<Stack> {
         | LADDER
         | FENCE
         | IRON_BARS => one(id as ItemId, 0),
-        RAIL | GOLDEN_RAIL | DETECTOR_RAIL | DISPENSER | DROPPER | HOPPER | PISTON
+        RAIL | GOLDEN_RAIL | DETECTOR_RAIL | ACTIVATOR_RAIL | DISPENSER | DROPPER | HOPPER | PISTON
         | STICKY_PISTON | TNT | LIT_PUMPKIN => one(id as ItemId, 0),
         id if is_stairs(id) => one(id as ItemId, 0),
         STONE_SLAB => one(id as ItemId, meta & 7),

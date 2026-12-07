@@ -12,7 +12,7 @@ use crate::util::math;
 use crate::world::BlockView;
 
 /// `Blocks.activator_rail`
-pub const ACTIVATOR_RAIL: u8 = 157;
+pub const ACTIVATOR_RAIL: u8 = block::ACTIVATOR_RAIL;
 
 /// `BlockRailBase.isRailBlock`
 pub fn is_rail(id: u8) -> bool {

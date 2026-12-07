@@ -8270,6 +8270,33 @@ mod tests {
         assert!(block::material(sim.world.block(x + 3, y + 1, z)).is_liquid(), "three out");
     }
 
+    /// BlockRailPowered.func_150048_a: a redstone block powers the powered
+    /// rail beside it and eight more along the track; breaking the source
+    /// switches them all off. Activator rails pass power the same way.
+    #[test]
+    fn powered_rails_carry_power_eight_rails() {
+        let (mut sim, x, y, z) = redstone_sim();
+        for rail in [block::GOLDEN_RAIL, block::ACTIVATOR_RAIL] {
+            for dx in -2..14 {
+                for dz in -1..2 {
+                    sim.world.set_block(x + dx, y, z + dz, block::STONE, 0, 3);
+                    sim.world.set_block(x + dx, y + 1, z + dz, block::AIR, 0, 3);
+                }
+            }
+            for i in 0..12 {
+                sim.world.set_block(x + i, y + 1, z, rail, 1, 3);
+            }
+            sim.world.set_block(x - 1, y + 1, z, block::REDSTONE_BLOCK, 0, 3);
+            sim.step(&[], &mut Vec::new());
+            let lit: Vec<bool> = (0..12).map(|i| sim.world.meta(x + i, y + 1, z) & 8 != 0).collect();
+            assert_eq!(lit, (0..12).map(|i| i <= 8).collect::<Vec<_>>(), "rail {rail}");
+            assert!((0..12).all(|i| sim.world.meta(x + i, y + 1, z) & 7 == 1), "still east-west");
+            sim.world.set_block(x - 1, y + 1, z, block::AIR, 0, 3);
+            sim.step(&[], &mut Vec::new());
+            assert!((0..12).all(|i| sim.world.meta(x + i, y + 1, z) & 8 == 0), "off again ({rail})");
+        }
+    }
+
     /// A stone floor with nothing on it around the test site.
     /// A fence round the platform so wandering mobs stay on it.
     fn fence_in(sim: &mut Sim, x: i32, y: i32, z: i32) {

@@ -210,6 +210,14 @@ SCENES = {
         [f"{x} {y} {z} 1" for x in range(-250, -234) for z in range(131, 142) for y in (94, 95)] +
         [f"{x} 95 {z} 9" for x in range(-249, -246) for z in range(133, 136)] +
         ["-244 96 134 1", "-244 97 134 8", "-240 96 135 11"])),
+    # BlockRailPowered: golden and activator rails powered from a redstone block (nine of each lit),
+    # a plain rail curve and slope, a detector rail
+    "rails": dict(seed=12345, time=6000, drain=True, pos=(-242.5, 98.6, 131.5), look=(0.0, 40.0), setblock=";".join(
+        [f"{x} 95 {z} 1" for x in range(-250, -234) for z in range(131, 142)] +
+        [f"{x} 96 135 27 1" for x in range(-249, -236)] + ["-250 96 135 152"] +
+        [f"{x} 96 137 157 1" for x in range(-249, -236)] + ["-250 96 137 152"] +
+        ["-246 96 139 66 0", "-245 96 139 66 0", "-244 96 139 1", "-244 97 139 66 0",
+         "-240 96 133 28 0"])),
     # RenderPainting and RenderItemFrame on a wall: four paintings, framed
     # items as sprites and a block in each rotation, and an empty frame.
     "hanging": dict(seed=12345, time=6000, pos=(-242.5, 97.0, 131.5), look=(0.0, 5.0), setblock=";".join(

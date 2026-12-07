@@ -2105,6 +2105,19 @@ impl ServerWorld {
         ) {
             self.broken_containers.push([x, y, z]);
         }
+        // BlockRailBase.breakBlock: a slope tells the block above; a powered
+        // kind (golden, detector, activator) tells its neighbours and those
+        // below
+        if block::is_rail(old) {
+            let shape = if old == block::RAIL { old_meta } else { old_meta & 7 };
+            if (2..=5).contains(&shape) {
+                self.notify_neighbours(x, y + 1, z, old);
+            }
+            if old != block::RAIL {
+                self.notify_neighbours(x, y, z, old);
+                self.notify_neighbours(x, y - 1, z, old);
+            }
+        }
         let (r, only_unset) = match old {
             block::LEAVES | block::LEAVES2 => (1, false),
             block::LOG | block::LOG2 => (4, true),
@@ -2147,7 +2160,7 @@ impl ServerWorld {
                     self.redstone_added(id, x, y, z);
                 }
             }
-            block::RAIL | block::GOLDEN_RAIL | block::DETECTOR_RAIL => {
+            block::RAIL | block::GOLDEN_RAIL | block::DETECTOR_RAIL | block::ACTIVATOR_RAIL => {
                 super::rail::refresh_shape(self, x, y, z, true);
                 if id != block::RAIL && self.block(x, y, z) == id {
                     super::rail::neighbour_changed(self, x, y, z, id);
@@ -2682,7 +2695,7 @@ impl ServerWorld {
             return;
         }
         match id {
-            block::RAIL | block::GOLDEN_RAIL | block::DETECTOR_RAIL => {
+            block::RAIL | block::GOLDEN_RAIL | block::DETECTOR_RAIL | block::ACTIVATOR_RAIL => {
                 super::rail::neighbour_changed(self, x, y, z, src)
             }
             block::TRIPWIRE => super::tripwire::wire_neighbour(self, x, y, z),
