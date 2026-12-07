@@ -493,6 +493,13 @@ pub struct Mob {
     /// `EntityGhast.targetedEntity` (the player) and `aggroCooldown`.
     pub ghast_target: bool,
     pub aggro_cooldown: i32,
+    /// `Entity.inPortal`, an End portal touched, `portalCounter`,
+    /// `timeUntilPortal` and `teleportDirection`.
+    pub in_portal: bool,
+    pub in_end_portal: bool,
+    pub portal_counter: i32,
+    pub time_until_portal: i32,
+    pub teleport_direction: i32,
     /// `EntityWolf`: begging (data watcher 19), `isWet`, `isShaking`,
     /// `prevTimeWolfIsShaking` and `timeWolfIsShaking`.
     pub begging: bool,
@@ -972,6 +979,11 @@ impl Mob {
             chicken_jockey: false,
             ghast_target: false,
             aggro_cooldown: 0,
+            in_portal: false,
+            in_end_portal: false,
+            portal_counter: 0,
+            time_until_portal: 0,
+            teleport_direction: 0,
             begging: false,
             wolf_wet: false,
             wolf_shaking: false,
@@ -1563,6 +1575,40 @@ impl Mob {
                     self.hurt_src(1.0, true, false, false);
                 }
                 block::CAULDRON => self.move_world.push(WorldOp::Cauldron(x, y, z)),
+                // BlockPortal / BlockEndPortal.onEntityCollidedWithBlock:
+                // not while riding or ridden
+                block::PORTAL | block::END_PORTAL
+                    if self.riding.is_none() && self.mount.is_none() && !self.chicken_jockey =>
+                {
+                    if b == block::END_PORTAL {
+                        // only below 0.75 of the block
+                        if self.bb.min[1] < y as f64 + 0.75 {
+                            self.in_end_portal = true;
+                        }
+                    } else if self.time_until_portal > 0 {
+                        // setInPortal
+                        self.time_until_portal = 300;
+                    } else {
+                        let dx = self.prev_pos[0] - self.pos[0];
+                        let dz = self.prev_pos[2] - self.pos[2];
+                        if !self.in_portal {
+                            self.teleport_direction = if (dx as f32).abs() > (dz as f32).abs() {
+                                if dx > 0.0 {
+                                    1
+                                } else {
+                                    3
+                                }
+                            } else if dz > 0.0 {
+                                2
+                            } else {
+                                0
+                            };
+                        }
+                        self.in_portal = true;
+                    }
+                    let _ = x;
+                    let _ = z;
+                }
                 _ => {}
             },
             // Block.onFallenUpon: BlockFarmland may be trampled
@@ -2764,6 +2810,39 @@ impl Mob {
         v
     }
 
+    /// The portal part of `Entity.onEntityUpdate` on the server
+    /// (`getMaxInPortalTime` 1, `getPortalCooldown` 300): the dimension to
+    /// travel to, if it is time.
+    pub fn portal_step(&mut self, dim: i32) -> Option<i32> {
+        let mut to = None;
+        if self.in_portal {
+            if self.riding.is_none() && self.mount.is_none() {
+                let n = self.portal_counter;
+                self.portal_counter += 1;
+                if n >= 1 {
+                    self.portal_counter = 1;
+                    self.time_until_portal = 300;
+                    to = Some(if dim == -1 { 0 } else { -1 });
+                }
+            }
+            self.in_portal = false;
+        } else {
+            if self.portal_counter > 0 {
+                self.portal_counter -= 4;
+            }
+            if self.portal_counter < 0 {
+                self.portal_counter = 0;
+            }
+        }
+        if self.time_until_portal > 0 {
+            self.time_until_portal -= 1;
+        }
+        if std::mem::take(&mut self.in_end_portal) && to.is_none() {
+            to = Some(1);
+        }
+        to
+    }
+
     /// `Entity.setFire`, shortened by Fire Protection on the equipment
     /// (`EnchantmentProtection.func_92093_a`).
     pub fn set_fire(&mut self, seconds: i32) {
@@ -3132,7 +3211,7 @@ pub struct Mobs {
     /// Entities outside `Mobs` an explosion can reach (items, vehicles,
     /// falling blocks), set by the owner before `tick`.
     pub blast_targets: Vec<crate::world::explosion::Target>,
-    next_id: u32,
+    pub next_id: u32,
     pub rand: JavaRandom,
     /// `Collections.shuffle`'s own random (the villagers' trades)
     pub shuffle_rand: JavaRandom,

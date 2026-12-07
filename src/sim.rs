@@ -3746,6 +3746,42 @@ impl Sim {
                 p.items.push(it);
             }
         }
+        // mobs (not the dead, not those on a lead, nor riders and mounts)
+        let mut mobs = Vec::new();
+        let carrying: Vec<u32> = self.mobs.list.iter().filter_map(|m| m.mount).collect();
+        for m in self.mobs.list.iter_mut() {
+            if m.dead || m.health <= 0.0 || m.leash.is_some() || carrying.contains(&m.id) {
+                m.in_portal = false;
+                m.in_end_portal = false;
+                continue;
+            }
+            if let Some(to) = m.portal_step(dim) {
+                mobs.push((m.id, to));
+            }
+        }
+        for (id, to) in mobs {
+            let Some(i) = self.mobs.list.iter().position(|m| m.id == id) else { continue };
+            let mut m = self.mobs.list.remove(i);
+            let (to, pos, yaw, pitch, motion) =
+                self.arrive_at(m.pos, m.yaw, m.pitch, m.motion, m.teleport_direction, to);
+            // the copy in the new world: a new id, no target or path
+            m.motion = motion;
+            m.set_position(pos[0], pos[1], pos[2]);
+            m.prev_pos = pos;
+            m.yaw = yaw;
+            m.body_yaw = yaw;
+            m.head_yaw = yaw;
+            m.pitch = pitch;
+            m.in_portal = false;
+            m.portal_counter = 0;
+            m.attack_target = None;
+            m.ghast_target = false;
+            if let Some(p) = self.parked.iter_mut().find(|p| p.dim == to) {
+                m.id = p.mobs.next_id;
+                p.mobs.next_id += 1;
+                p.mobs.list.push(m);
+            }
+        }
         for (id, to) in vehicles {
             let Some(i) = play.vehicles.iter().position(|v| v.v.id() == id) else { continue };
             let mut t = play.vehicles.remove(i);
@@ -3763,6 +3799,28 @@ impl Sim {
     /// the world of `to` (the End's portal from the End leads to the
     /// overworld's spawn point) and returns the dimension it reached.
     fn arrive(&mut self, e: &mut crate::entity::base::Ent, to: i32) -> i32 {
+        let (to, pos, yaw, pitch, motion) =
+            self.arrive_at(e.pos, e.yaw, e.pitch, e.motion, e.teleport_direction, to);
+        e.motion = motion;
+        e.set_location_and_angles(pos[0], pos[1], pos[2], yaw, pitch);
+        e.prev = e.pos;
+        e.in_portal = false;
+        e.in_end_portal = false;
+        e.portal_counter = 0;
+        to
+    }
+
+    /// `arrive` for a position, look and motion: the dimension reached and
+    /// where, how and how fast the entity is there.
+    fn arrive_at(
+        &mut self,
+        pos0: [f64; 3],
+        yaw0: f32,
+        pitch0: f32,
+        motion0: [f64; 3],
+        dir: i32,
+        to: i32,
+    ) -> (i32, [f64; 3], f32, f32, [f64; 3]) {
         let from = self.dim;
         let to = if from == 1 && to == 1 { 0 } else { to };
         let mut park = self.take_world(to);
@@ -3774,7 +3832,7 @@ impl Sim {
                 }
             }
         };
-        let (mut pos, mut yaw, mut pitch) = (e.pos, e.yaw, e.pitch);
+        let (mut pos, mut yaw, mut pitch, mut motion) = (pos0, yaw0, pitch0, motion0);
         if from == 1 {
             // out of the End: the spawn point, on its top solid or liquid block
             let s = self.spawn;
@@ -3807,23 +3865,18 @@ impl Sim {
                 &mut park.teleport_rand,
                 pos,
                 yaw,
-                e.teleport_direction,
-                e.motion,
+                dir,
+                motion,
             );
             pos = p;
             yaw = y;
-            e.motion = m;
+            motion = m;
             if to == 1 {
                 pitch = 0.0;
             }
         }
-        e.set_location_and_angles(pos[0], pos[1], pos[2], yaw, pitch);
-        e.prev = e.pos;
-        e.in_portal = false;
-        e.in_end_portal = false;
-        e.portal_counter = 0;
         self.parked.push(park);
-        to
+        (to, pos, yaw, pitch, motion)
     }
 
     /// Creates the world of a dimension (or fetches it from the parked ones).
@@ -11118,6 +11171,37 @@ mod tests {
             (ppos[0] - inside[0]).abs() < 3.0 && (ppos[2] - inside[2]).abs() < 3.0,
             "{ppos:?}"
         );
+    }
+
+    /// Entity.travelToDimension for a mob: a zombie pigman walking into a
+    /// lit portal reaches the Nether (a new copy there), the player stays.
+    #[test]
+    fn mobs_travel_through_nether_portals() {
+        use crate::entity::mob::Kind;
+        let (mut sim, x, y, z) = redstone_sim();
+        let w = &mut sim.world;
+        for i in 0..4 {
+            w.set_block(x + i, y, z, block::OBSIDIAN, 0, 3);
+            w.set_block(x + i, y + 4, z, block::OBSIDIAN, 0, 3);
+        }
+        for j in 1..4 {
+            w.set_block(x, y + j, z, block::OBSIDIAN, 0, 3);
+            w.set_block(x + 3, y + j, z, block::OBSIDIAN, 0, 3);
+        }
+        w.set_block(x + 1, y + 1, z, block::FIRE, 0, 3);
+        assert_eq!(sim.world.block(x + 1, y + 1, z), block::PORTAL);
+        let mut r = JavaRandom::new(5);
+        let id = sim.mobs.spawn(Kind::PigZombie, [x as f64 + 1.5, (y + 1) as f64, z as f64 + 0.5], 0.0, &mut r);
+        let away = [x as f64 + 8.5, (y + 1) as f64, z as f64 + 8.5];
+        for _ in 0..8 {
+            sim.step(&[Command::Player(away, [0.0, 0.0], false)], &mut Vec::new());
+        }
+        assert_eq!(sim.dim, 0);
+        assert!(sim.mobs.list.iter().all(|m| m.id != id || m.dead), "gone from here");
+        let nether = sim.parked.iter().find(|p| p.dim == -1).expect("the Nether");
+        let m = nether.mobs.list.iter().find(|m| m.kind == Kind::PigZombie).expect("arrived");
+        assert!((m.pos[0] - (x as f64 + 1.5) / 8.0).abs() < 20.0, "{:?}", m.pos);
+        assert!(m.time_until_portal > 0);
     }
 
     /// EntityCreeper.onDeath: a creeper killed by a skeleton drops a record.
