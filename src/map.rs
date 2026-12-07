@@ -91,6 +91,10 @@ pub struct MapData {
     pub dim: i8,
     pub colours: Vec<u8>,
     pub marks: Vec<Mark>,
+    /// The item frames' decorations (`"frame-" + entityId` in
+    /// `playersVisibleOnMap`): kept until they leave the map's reach, and
+    /// not saved, as in the game.
+    pub frame_marks: Vec<(u32, Mark)>,
     /// `MapInfo.step` of the (only) player.
     pub step: i32,
     /// Changed since the client last got it, and since the last save.
@@ -110,6 +114,7 @@ impl MapData {
             dim: dim as i8,
             colours: vec![0; 16384],
             marks: Vec::new(),
+            frame_marks: Vec::new(),
             step: 0,
             sent: false,
             saved: false,
@@ -166,17 +171,18 @@ impl MapData {
         Some(m)
     }
 
-    /// `MapData.updateDecorations` for the player.
-    pub fn update_player_mark(&mut self, x: f64, z: f64, yaw: f32, time: i64) {
+    /// `MapData.updateDecorations(icon, world, name, x, z, rotation)`:
+    /// the marker, or `None` once it is 320 map pixels away (removed).
+    fn decoration(&self, icon: u8, x: f64, z: f64, rotation: f64, time: i64) -> Option<Mark> {
         let s = (1i32 << self.scale) as f32;
         let fx = (x - self.x_center as f64) as f32 / s;
         let fz = (z - self.z_center as f64) as f32 / s;
         let mut mx = (fx * 2.0 + 0.5) as i32 as i8;
         let mut mz = (fz * 2.0 + 0.5) as i32 as i8;
         let r = 63.0f32;
-        let (icon, rot);
+        let (icon_out, rot);
         if fx >= -r && fz >= -r && fx <= r && fz <= r {
-            let mut y = yaw as f64;
+            let mut y = rotation;
             y += if y < 0.0 { -8.0 } else { 8.0 };
             let mut rr = (y * 16.0 / 360.0) as i32 as i8 as u8;
             if self.dim < 0 {
@@ -184,14 +190,14 @@ impl MapData {
                 rr = (t.wrapping_mul(t).wrapping_mul(34187121).wrapping_add(t.wrapping_mul(121)) >> 15 & 15)
                     as u8;
             }
-            icon = 0;
+            icon_out = icon;
             rot = rr;
         } else {
             if fx.abs() >= 320.0 || fz.abs() >= 320.0 {
-                self.marks.clear();
-                return;
+                return None;
             }
-            icon = 6;
+            // off the map: the small white dot, whatever it was
+            icon_out = 6;
             rot = 0;
             if fx <= -r {
                 mx = (r * 2.0 + 2.5) as i32 as i8;
@@ -206,16 +212,56 @@ impl MapData {
                 mz = (r * 2.0 + 1.0) as i32 as i8;
             }
         }
-        let m = Mark {
-            icon,
+        Some(Mark {
+            icon: icon_out,
             x: mx,
             z: mz,
             rot: rot & 15,
+        })
+    }
+
+    /// `MapData.updateDecorations(0, ...)` for the player.
+    pub fn update_player_mark(&mut self, x: f64, z: f64, yaw: f32, time: i64) {
+        let Some(m) = self.decoration(0, x, z, yaw as f64, time) else {
+            if !self.marks.is_empty() {
+                self.marks.clear();
+                self.sent = false;
+            }
+            return;
         };
         if self.marks != [m] {
             self.marks = vec![m];
             self.sent = false;
         }
+    }
+
+    /// `MapData.updateVisiblePlayers` for a map in item frame `id` at
+    /// block `(x, z)`: `updateDecorations(1, ..., hangingDirection * 90)`.
+    pub fn update_frame_mark(&mut self, id: u32, x: i32, z: i32, dir: i32, time: i64) {
+        let m = self.decoration(1, x as f64, z as f64, (dir * 90) as f64, time);
+        let at = self.frame_marks.iter().position(|e| e.0 == id);
+        match (m, at) {
+            (Some(m), Some(i)) if self.frame_marks[i].1 != m => {
+                self.frame_marks[i].1 = m;
+                self.sent = false;
+            }
+            (Some(m), None) => {
+                self.frame_marks.push((id, m));
+                self.sent = false;
+            }
+            (None, Some(i)) => {
+                self.frame_marks.remove(i);
+                self.sent = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// Every marker as `S34PacketMaps` carries them.
+    pub fn all_marks(&self) -> Vec<Mark> {
+        let mut v = self.marks.clone();
+        v.extend(self.frame_marks.iter().map(|e| e.1));
+        v
     }
 
     /// `ItemMap.updateMapData`: one sixteenth of the columns around the
@@ -477,6 +523,23 @@ pub struct MapView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn framed_maps_mark_their_frames() {
+        let mut m = MapData::new(0, 0.0, 0.0, 0);
+        // facing west (hangingDirection 1): rotation (90 + 8) * 16 / 360
+        m.update_frame_mark(7, 10, -20, 1, 0);
+        assert_eq!(m.frame_marks, vec![(7, Mark { icon: 1, x: 20, z: -39, rot: 4 })]);
+        m.update_frame_mark(9, 0, 0, 2, 0);
+        assert_eq!(m.all_marks().len(), 2);
+        // past the edge: the white dot at the border
+        m.update_frame_mark(7, 100, 0, 1, 0);
+        assert_eq!(m.frame_marks[0].1, Mark { icon: 6, x: 127, z: 0, rot: 0 });
+        // 320 pixels out: gone
+        m.update_frame_mark(7, 400, 0, 1, 0);
+        assert_eq!(m.frame_marks.len(), 1);
+        assert_eq!(m.frame_marks[0].0, 9);
+    }
 
     #[test]
     fn colours_match_the_game() {

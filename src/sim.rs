@@ -1785,6 +1785,7 @@ impl Sim {
                 m.scale = (m.scale + 1).min(4);
                 m.colours = vec![0; 16384];
                 m.marks.clear();
+                m.frame_marks.clear();
                 m.step = 0;
                 m.sent = false;
                 m.saved = false;
@@ -1823,9 +1824,18 @@ impl Sim {
                 m.sent = false;
             }
         }
+        // EntityTrackerEntry.sendLocationToAllClients: every ten ticks a
+        // framed map seen by a player marks its frame on itself
+        // (MapData.updateVisiblePlayers)
+        let frame_tick = self.server_ticks % 10 == 0;
         for v in &self.play.vehicles {
             if let crate::entity::vehicle::Vehicle::Hang(h) = &v.v {
                 if let Some(s) = h.item.filter(|s| s.id == 358) {
+                    if frame_tick && self.tracked(feet, h.e.pos, 160.0) {
+                        if let Some(m) = self.maps.get(s.meta) {
+                            m.update_frame_mark(h.id, h.tile[0], h.tile[2], h.dir, time);
+                        }
+                    }
                     shown.push(s.meta);
                 }
             }
@@ -1838,7 +1848,7 @@ impl Sim {
                 events.push(Event::Map(crate::map::MapView {
                     id,
                     colours: m.colours.clone(),
-                    marks: m.marks.clone(),
+                    marks: m.all_marks(),
                 }));
                 self.maps_sent.insert(id);
             }
