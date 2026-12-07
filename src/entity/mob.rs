@@ -4048,6 +4048,12 @@ impl Mobs {
                 Some(ai::Target::Mob(k)) => self.list.iter().any(|o| o.id == k && o.kind.hostile()),
                 _ => false,
             };
+            // `var1.getEntity() instanceof EntitySkeleton` (the wither
+            // skeleton too, and the shooter of an arrow)
+            let killer_skeleton = match self.list[i].killer {
+                Some(ai::Target::Mob(k)) => self.list.iter().any(|o| o.id == k && o.kind == Kind::Skeleton),
+                _ => false,
+            };
             let m = &mut self.list[i];
             if m.health <= 0.0 && m.death_time == 0 {
                 let by_player = m.recently_hit > 0;
@@ -4103,6 +4109,12 @@ impl Mobs {
                     }
                     for s in m.drops(by_player, looting) {
                         out.drops.push(([m.pos[0], m.pos[1] + 0.0, m.pos[2]], s));
+                    }
+                    // EntityCreeper.onDeath: killed by a skeleton, a record
+                    // from 13 to wait (dropItem, whatever doMobLoot says)
+                    if m.kind == Kind::Creeper && killer_skeleton {
+                        let id = 2256 + m.rand.next_int_n(2267 - 2256 + 1);
+                        out.drops.push((m.pos, Stack::new(id as u16, 0, 1)));
                     }
                 }
                 // EntitySlime.setDead: split into smaller slimes

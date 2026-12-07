@@ -11101,6 +11101,28 @@ mod tests {
         );
     }
 
+    /// EntityCreeper.onDeath: a creeper killed by a skeleton drops a record.
+    #[test]
+    fn creeper_shot_by_skeleton_drops_a_record() {
+        use crate::entity::mob::{ai::Target, Kind};
+        let (mut sim, x, y, z) = redstone_sim();
+        let mut r = JavaRandom::new(3);
+        let p = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        let s = sim.mobs.spawn(Kind::Skeleton, [p[0] + 6.0, p[1], p[2]], 0.0, &mut r);
+        let c = sim.mobs.spawn(Kind::Creeper, p, 0.0, &mut r);
+        let m = sim.mobs.list.iter_mut().find(|m| m.id == c).unwrap();
+        m.health = 0.0;
+        m.killer = Some(Target::Mob(s));
+        for _ in 0..3 {
+            sim.step(&[], &mut Vec::new());
+        }
+        assert!(
+            sim.play.items.iter().any(|i| (2256..=2267).contains(&i.stack.id)),
+            "{:?}",
+            sim.play.items.iter().map(|i| i.stack.id).collect::<Vec<_>>()
+        );
+    }
+
     /// Entity.travelToDimension for an item: dropped into a lit portal it
     /// reaches the Nether on its second tick there, at an eighth of the
     /// distance, in a portal built for it; the player stays behind.
