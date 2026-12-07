@@ -5827,8 +5827,19 @@ impl Sim {
         if self.splayer.dead && !self.splayer.death_reported {
             self.splayer.death_reported = true;
             self.drop_inventory();
+            let mobs = &self.mobs;
             let names = |s: &crate::entity::living::Source| -> Option<String> {
                 use crate::entity::living::SourceKind as K;
+                // Entity.func_145748_c_: a name tag's name before the kind's
+                if let Some((id, _)) = s.attacker {
+                    if let Some(m) = mobs.list.iter().find(|m| m.id == id) {
+                        if !m.custom_name.is_empty()
+                            && matches!(s.kind, K::Mob(_) | K::Arrow | K::Fireball)
+                        {
+                            return Some(m.custom_name.clone());
+                        }
+                    }
+                }
                 match s.kind {
                     K::Mob(k) => Some(format!("entity.{}.name", k.id())),
                     K::Arrow if s.attacker.is_some() => Some("entity.Skeleton.name".into()),
