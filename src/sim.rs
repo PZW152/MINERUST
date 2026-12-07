@@ -4343,6 +4343,25 @@ impl Sim {
                         }
                         "big" => m.set_slime_size(4),
                         "hang" => m.hanging = true,
+                        // armor=diamond (iron, gold, chain, leather), armor=diamonde enchanted
+                        v if v.starts_with("armor=") => {
+                            let name = &v[6..];
+                            let ench = name.ends_with('e') && name != "leather";
+                            let base: u16 = match name.trim_end_matches('e') {
+                                "leather" => 298,
+                                "chain" => 302,
+                                "iron" => 306,
+                                "diamond" | "diamon" => 310,
+                                _ => 314,
+                            };
+                            for k in 0..4u16 {
+                                let mut s = crate::item::Stack::new(base + k, 0, 1);
+                                if ench {
+                                    s = s.with_enchantments(&[(0, 1)]);
+                                }
+                                m.equipment[4 - k as usize] = Some(s);
+                            }
+                        }
                         v => {
                             if let Ok(k) = v.parse::<i32>() {
                                 m.variant = k;

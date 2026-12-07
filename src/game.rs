@@ -2557,6 +2557,7 @@ impl Game {
             blocking,
             [(blk << 4) as u8, (sky << 4) as u8, 0, 0],
             tint,
+            Some(self.ticks as f32 + partial),
         ) {
             out.extend(raw);
         }

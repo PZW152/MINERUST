@@ -293,6 +293,39 @@ fn push_glint(v: &[Vertex], t: [f32; 4]) {
     });
 }
 
+/// The glint of enchanted armour (`RendererLivingEntity.doRender` when
+/// `shouldRenderPass` returns 15): the armour model `v` drawn twice more in
+/// the glint colour, its own UVs (within the texture `t`) under the texture
+/// matrix scale(1/3) rotate(30 - 60k) translate(0, age * (0.001 + 0.003k) * 20),
+/// `age` being `ticksExisted + partialTicks`.
+pub fn push_armor_glint(v: &[Vertex], t: [f32; 4], age: f32) {
+    let k = 0.76f32;
+    let c = [
+        (0.5 * k * 255.0) as u8,
+        (0.25 * k * 255.0) as u8,
+        (0.8 * k * 255.0) as u8,
+        255,
+    ];
+    GLINT.with(|g| {
+        let mut g = g.borrow_mut();
+        for pass in 0..2 {
+            let shift = age * (0.001 + pass as f32 * 0.003) * 20.0;
+            let (s, co) = (30.0f32 - pass as f32 * 60.0).to_radians().sin_cos();
+            let third = 0.333_333_34f32;
+            for p in v {
+                let lu = (p.uv[0] - t[0]) / (t[2] - t[0]);
+                let lv = (p.uv[1] - t[1]) / (t[3] - t[1]) + shift;
+                g.push(Vertex {
+                    pos: p.pos,
+                    uv: [(lu * co - lv * s) * third, (lu * s + lv * co) * third],
+                    color: c,
+                    light: p.light,
+                });
+            }
+        }
+    });
+}
+
 /// `ItemRenderer.renderItemIn2D` with the glint over it when `glint`.
 fn extruded_glint(
     out: &mut Vec<Vertex>,

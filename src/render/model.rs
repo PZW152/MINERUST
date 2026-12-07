@@ -1401,8 +1401,10 @@ fn mob_at(
             let Some(s) = m.equipment[4 - pass] else {
                 continue;
             };
-            for (name, t) in armor_layers(&s, pass) {
+            for (layer, (name, t)) in armor_layers(&s, pass).into_iter().enumerate() {
                 let Some(tx) = tex(&name) else { continue };
+                let start = out.len();
+                let glint_rect = tx.rect;
                 let mut d = Draw {
                     out: &mut *out,
                     tex: tx,
@@ -1433,6 +1435,10 @@ fn mob_at(
                         };
                         render(&mut d, &pm, p);
                     }
+                }
+                // shouldRenderPass 15: the enchanted piece's glint, once
+                if layer == 0 && s.is_enchanted() {
+                    super::entities::push_armor_glint(&out[start..], glint_rect, age);
                 }
             }
         }
@@ -1615,7 +1621,7 @@ pub fn player_gui(
     m = mul(&m, &sc(0.9375, 0.9375, 0.9375));
     m = mul(&m, &translate(0.0, -24.0 / 16.0 - 0.0078125, 0.0));
     let mut quads = Vec::new();
-    for (raw, tint) in player_layers(atlas, &m, &pose, armor, held, false, [0; 4], [1.0; 4]) {
+    for (raw, tint) in player_layers(atlas, &m, &pose, armor, held, false, [0; 4], [1.0; 4], None) {
         quads.extend(gui_quads(raw, &light_m, tint));
     }
     sort_quads(quads)
@@ -2050,6 +2056,7 @@ pub fn player_layers(
     blocking: bool,
     light: [u8; 4],
     tint: [f32; 4],
+    glint_age: Option<f32>,
 ) -> Vec<(Vec<Vertex>, Option<[f32; 4]>)> {
     let mut layers = Vec::new();
     {
@@ -2068,10 +2075,11 @@ pub fn player_layers(
     for pass in 0..4 {
         // armorItemInSlot(3 - pass)
         let Some(a) = armor[3 - pass] else { continue };
-        for (name, t) in armor_layers(&a, pass) {
+        for (layer, (name, t)) in armor_layers(&a, pass).into_iter().enumerate() {
             let Some(tex) = atlas.mob_tex(&name) else {
                 continue;
             };
+            let glint_rect = tex.rect;
             let c = [t[0] * tint[0], t[1] * tint[1], t[2] * tint[2], 1.0];
             let mut raw = Vec::new();
             let mut d = Draw {
@@ -2082,6 +2090,11 @@ pub fn player_layers(
             };
             for p in armor_parts(pose, pass) {
                 render(&mut d, m, &p);
+            }
+            if let (0, Some(age)) = (layer, glint_age) {
+                if a.is_enchanted() {
+                    super::entities::push_armor_glint(&raw, glint_rect, age);
+                }
             }
             layers.push((raw, Some(c)));
         }
