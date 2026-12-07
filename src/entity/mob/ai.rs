@@ -55,7 +55,7 @@ impl Cx<'_> {
             Target::Mob(id) => self.others.iter().find(|o| o.id == id).map(|o| View {
                 pos: o.pos,
                 bb: o.bb,
-                eye: (o.height * 0.85) as f64,
+                eye: (o.height * if o.kind == Kind::Wolf { 0.8 } else { 0.85 }) as f64,
                 width: o.width,
                 alive: true,
             }),
@@ -731,7 +731,7 @@ impl Mob {
         if let Some(t) = self.look_at.take() {
             let (dy, dp) = self.look_delta;
             let dx = t[0] - self.pos[0];
-            let dh = t[1] - (self.pos[1] + (self.height() * 0.85) as f64);
+            let dh = t[1] - (self.pos[1] + self.eye_height() as f64);
             let dz = t[2] - self.pos[2];
             let d = math::sqrt_double(dx * dx + dz * dz) as f64;
             let yaw = (dz.atan2(dx) * 180.0 / std::f32::consts::PI as f64) as f32 - 90.0;
@@ -1727,7 +1727,7 @@ fn ranged_attack(m: &mut Mob, t: Target, v: &View, f: f32, cx: &mut Cx) {
     } else if m.kind == Kind::SnowGolem {
         // EntitySnowman.attackEntityWithRangedAttack
         let id = m.projectile_id();
-        let eye = m.pos[1] + m.kind.eye_height() as f64;
+        let eye = m.pos[1] + m.eye_height() as f64;
         let mut p = crate::entity::throwable::Throwable::thrown(
             id,
             crate::entity::throwable::Kind::Snowball,

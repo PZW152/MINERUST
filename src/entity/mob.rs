@@ -315,9 +315,6 @@ impl Kind {
         ALL_KINDS.iter().copied().find(|k| k.id() == s)
     }
     /// `getTalkInterval`-style idle sound name (played by the client).
-    pub fn eye_height(self) -> f32 {
-        self.size().1 * 0.85
-    }
     fn attack_damage(self) -> f32 {
         match self {
             Kind::Zombie => 3.0,
@@ -1186,6 +1183,17 @@ impl Mob {
         self.dims().1
     }
 
+    /// `getEyeHeight`: `EntityLivingBase`'s height * 0.85 of this mob's
+    /// own (young) size, `EntityWolf`'s height * 0.8.
+    pub fn eye_height(&self) -> f32 {
+        let h = self.height();
+        if self.kind == Kind::Wolf {
+            h * 0.8
+        } else {
+            h * 0.85
+        }
+    }
+
     pub fn set_position(&mut self, x: f64, y: f64, z: f64) {
         let (w, h) = self.dims();
         let hw = w as f64 / 2.0;
@@ -1813,8 +1821,8 @@ impl Mob {
 
     /// `Entity.isEntityInsideOpaqueBlock` at this mob's eyes.
     fn inside_opaque_block(&self, w: &ServerWorld) -> bool {
-        let (wd, ht) = self.dims();
-        let eye = ht * 0.85;
+        let (wd, _) = self.dims();
+        let eye = self.eye_height();
         for i in 0..8 {
             let fx = (((i >> 0) % 2) as f32 - 0.5) * wd * 0.8;
             let fy = (((i >> 1) % 2) as f32 - 0.5) * 0.1;
@@ -1888,7 +1896,7 @@ impl Mob {
             self.fire = 0;
         }
         let air_before = self.air;
-        let eye = self.dims().1 * 0.85;
+        let eye = self.eye_height();
         let e = self.as_ent();
         if alive && e.is_inside_of_material(w, Material::Water, eye) {
             if self.kind != Kind::Squid && !self.potions.active(crate::potion::WATER_BREATHING) {
@@ -2220,7 +2228,7 @@ impl Mob {
         self.pitch = 0.0;
         if let Some(t) = self.look_at.take() {
             let dx = t[0] - self.pos[0];
-            let dy = t[1] - (self.pos[1] + self.height() as f64 * 0.85);
+            let dy = t[1] - (self.pos[1] + self.eye_height() as f64);
             let dz = t[2] - self.pos[2];
             let d = (dx * dx + dz * dz).sqrt();
             let yaw = (dz.atan2(dx) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
@@ -3196,7 +3204,7 @@ impl Mob {
     pub fn eye(&self) -> [f64; 3] {
         [
             self.pos[0],
-            self.pos[1] + self.height() as f64 * 0.85,
+            self.pos[1] + self.eye_height() as f64,
             self.pos[2],
         ]
     }
@@ -6206,7 +6214,7 @@ fn wander(m: &mut Mob, w: &mut ServerWorld, speed: f64, chance: i32) {
             let a = std::f64::consts::PI * 2.0 * m.rand.next_double();
             m.look_at = Some([
                 m.pos[0] + a.cos(),
-                m.pos[1] + m.kind.eye_height() as f64,
+                m.pos[1] + m.eye_height() as f64,
                 m.pos[2] + a.sin(),
             ]);
         }
@@ -6388,7 +6396,7 @@ fn ranged(
             let diff = player.difficulty;
             let id = m.projectile_id();
             // posY + getEyeHeight (height * 0.85)
-            let eye = m.pos[1] + (m.dims().1 * 0.85) as f64;
+            let eye = m.pos[1] + m.eye_height() as f64;
             let mut a = Arrow::at_target(
                 id,
                 super::arrow::Shooter::Mob(m.id),
@@ -6413,7 +6421,7 @@ fn ranged(
         } else {
             // EntityWitch.attackEntityWithRangedAttack
             let id = m.projectile_id();
-            let eye = m.pos[1] + (m.dims().1 * 0.85) as f64;
+            let eye = m.pos[1] + m.eye_height() as f64;
             let mut t = super::throwable::Throwable::thrown(
                 id,
                 super::throwable::Kind::Potion(32732),
@@ -6647,7 +6655,7 @@ fn explode(
             targets.push(Target {
                 tag: ex::TAG_MOB | m.id as u64,
                 pos: m.pos,
-                eye: m.kind.eye_height() as f64,
+                eye: m.eye_height() as f64,
                 bb: m.bb,
             });
         }
