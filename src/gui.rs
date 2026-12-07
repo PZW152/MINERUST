@@ -233,13 +233,28 @@ impl<'a> Ui<'a> {
             inv.held(),
             false,
         );
-        for c in q.chunks(4) {
-            let mut c = [c[0], c[1], c[2], c[3]];
+        for (face, glint) in q {
+            let mut c = face;
             for v in &mut c {
                 v.light = [BLOCKS, 0, 0, 0];
             }
             self.v
                 .extend_from_slice(&[c[0], c[1], c[2], c[0], c[2], c[3]]);
+            if glint.is_empty() {
+                continue;
+            }
+            // the glint right over its face, through the glint pipeline;
+            // kind 5 squares the colour (glBlendFunc(GL_SRC_COLOR, GL_ONE))
+            let start = self.v.len() as u32;
+            for g in glint.chunks_exact(4) {
+                let mut c = [g[0], g[1], g[2], g[3]];
+                for v in &mut c {
+                    v.light = [5, 0, 0, 0];
+                }
+                self.v
+                    .extend_from_slice(&[c[0], c[1], c[2], c[0], c[2], c[3]]);
+            }
+            self.glint.push((start, self.v.len() as u32));
         }
     }
 

@@ -664,16 +664,18 @@ impl Game {
             math::floor_double(pos[0]) >> 4,
             math::floor_double(pos[2]) >> 4,
         );
-        // `--give id:meta:count,...` (the /give command).
+        // `--give id:meta:count,...` (the /give command); a trailing `:ench`
+        // adds Protection I, `:wear` puts armour on (test captures)
         if let Ok(list) = std::env::var("MINERUST_GIVE") {
             for part in list.split(',') {
                 let f: Vec<u32> = part.split(':').filter_map(|x| x.parse().ok()).collect();
                 if f.len() == 3 {
-                    let _ = sim.commands.send(Command::Give(Stack::new(
-                        f[0] as u16,
-                        f[1] as i32,
-                        f[2],
-                    )));
+                    let mut st = Stack::new(f[0] as u16, f[1] as i32, f[2]);
+                    if part.split(':').any(|w| w == "ench") {
+                        st = st.with_enchantments(&[(0, 1)]);
+                    }
+                    let wear = part.split(':').any(|w| w == "wear");
+                    let _ = sim.commands.send(if wear { Command::Wear(st) } else { Command::Give(st) });
                 }
             }
         }
@@ -2548,7 +2550,7 @@ impl Game {
             [1.0; 4]
         };
         let blocking = matches!(action, Some(crate::item_use::Action::Block));
-        for (raw, _) in crate::render::model::player_layers(
+        for (raw, _, _) in crate::render::model::player_layers(
             &self.atlas,
             &m,
             &pose,

@@ -232,6 +232,10 @@ SCENES = {
     "held_sword": dict(seed=12345, time=6000, hud=True, give="276:0", pos=(-242.5, 97.0, 131.5), look=(0.0, 10.0)),
     "held_block": dict(seed=12345, time=6000, hud=True, give="2:0", pos=(-242.5, 97.0, 131.5), look=(0.0, 10.0)),
     "held_stone": dict(seed=12345, time=6000, hud=True, give="1:0", pos=(-242.5, 97.0, 131.5), look=(0.0, 10.0)),
+    # GuiInventory with enchanted armour on the player model (the glint
+    # over the armour's own pixels) and unenchanted leggings
+    "inv_glint": dict(seed=12345, time=6000, hud=True, open="inventory", wear="310:ench,311:ench,312,313:ench",
+                      pos=(-242.5, 97.0, 131.5), look=(0.0, 10.0)),
     # RenderPainting and RenderItemFrame on a wall: four paintings, framed
     # items as sprites and a block in each rotation, and an empty frame.
     "hanging": dict(seed=12345, time=6000, pos=(-242.5, 97.0, 131.5), look=(0.0, 5.0), setblock=";".join(
@@ -290,7 +294,13 @@ def run_vanilla(cp: str, classes: Path, scene: dict, png: Path, game: Path):
            "--userProperties", "{}", "--userType", "legacy",
            "--width", str(WIDTH), "--height", str(HEIGHT)]
     with open(game / "harness.log", "w", encoding="utf-8") as log:
-        genv = dict(os.environ, SHOT_GIVE=scene["give"]) if scene.get("give") else None
+        genv = dict(os.environ)
+        if scene.get("give"):
+            genv["SHOT_GIVE"] = scene["give"]
+        if scene.get("wear"):
+            genv["SHOT_WEAR"] = scene["wear"]
+        if scene.get("open"):
+            genv["SHOT_OPEN"] = scene["open"]
         subprocess.run(cmd, cwd=game, stdout=log, stderr=subprocess.STDOUT, timeout=300, env=genv)
 
 
@@ -310,8 +320,15 @@ def run_minerust(exe: Path, scene: dict, png: Path, game: Path):
     # updates is worked off (the vanilla harness sets them later in the
     # world's life), and count the settle time from there
     env = dict(os.environ, MINERUST_DRAIN="1") if scene.get("drain") else None
-    if scene.get("give"):
-        cmd[-3:-3] = ["--give", scene["give"] + ":1"]
+    gives = [scene["give"] + ":1"] if scene.get("give") else []
+    # "wear": "id[:ench],..." armour put on
+    for w in filter(None, scene.get("wear", "").split(",")):
+        p = w.split(":")
+        gives.append(f"{p[0]}:0:1" + (":ench" if "ench" in p[1:] else "") + ":wear")
+    if gives:
+        cmd[-3:-3] = ["--give", ",".join(gives)]
+    if scene.get("open"):
+        cmd[-3:-3] = ["--open", scene["open"]]
     with open(game / "minerust.log", "w", encoding="utf-8") as log:
         subprocess.run(cmd, cwd=game, stdout=log, stderr=subprocess.STDOUT, timeout=300, env=env)
 

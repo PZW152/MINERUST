@@ -162,6 +162,19 @@ public class ShotHarness {
                     gp.inventory.currentItem = 0;
                     gp.inventoryContainer.detectAndSendChanges();
                 }
+                // SHOT_WEAR=id[:ench],...: armour worn, ":ench" adding Protection I
+                String wear = System.getenv("SHOT_WEAR");
+                if (wear != null && !wear.isEmpty()) {
+                    EntityPlayerMP wp = (EntityPlayerMP) server.getConfigurationManager().playerEntityList.get(0);
+                    for (String piece : wear.split(",")) {
+                        String[] g = piece.split(":");
+                        net.minecraft.item.Item item = net.minecraft.item.Item.getItemById(Integer.parseInt(g[0]));
+                        net.minecraft.item.ItemStack st = new net.minecraft.item.ItemStack(item, 1, 0);
+                        if (g.length > 1 && g[1].equals("ench")) st.addEnchantment(net.minecraft.enchantment.Enchantment.protection, 1);
+                        wp.inventory.armorInventory[3 - ((net.minecraft.item.ItemArmor) item).armorType] = st;
+                    }
+                    wp.inventoryContainer.detectAndSendChanges();
+                }
                 // paintings and item frames: "x y z dir P Title" / "x y z dir F id[:meta] rotation"
                 for (String cmd : hang.split(";")) {
                     String[] t = cmd.trim().split("\\s+");
@@ -262,6 +275,20 @@ public class ShotHarness {
                 }
             });
             sleep(3000);
+        }
+
+        // SHOT_OPEN=inventory: the survival inventory open for the shot
+        if ("inventory".equals(System.getenv("SHOT_OPEN"))) {
+            onClient(new Callable<Object>() {
+                public Object call() {
+                    // GuiInventory.initGui swaps itself for the creative screen in creative mode
+                    mc.playerController.setGameType(net.minecraft.world.WorldSettings$GameType.SURVIVAL);
+                    mc.thePlayer.capabilities.isFlying = true;
+                    mc.displayGuiScreen(new net.minecraft.client.gui.inventory.GuiInventory(mc.thePlayer));
+                    return null;
+                }
+            });
+            sleep(1500);
         }
 
         File dir = out.getParentFile();

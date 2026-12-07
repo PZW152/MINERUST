@@ -1587,8 +1587,9 @@ pub fn arrow(out: &mut Vec<Vertex>, t: Tex, rel: [f32; 3], yaw: f32, pitch: f32,
 /// `GuiInventory.func_147046_a` drawing the player through
 /// `RendererLivingEntity.doRender` / `RenderPlayer`: `(x, y)` the feet in GUI
 /// pixels, `scale` 30, `(dx, dy)` the mouse offsets that turn the body and
-/// head, `age` `ticksExisted + partialTicks`. Returns GUI-space quads (four
-/// vertices each, both windings) with the GUI lighting applied.
+/// head, `age` `ticksExisted + partialTicks`. Returns GUI-space faces back
+/// to front with the GUI lighting applied, each with its glint quads (the
+/// glint's own repeating texture coordinates; empty when not enchanted).
 #[allow(clippy::too_many_arguments)]
 pub fn player_gui(
     atlas: &super::atlas::Atlas,
@@ -1601,7 +1602,7 @@ pub fn player_gui(
     armor: &[Option<crate::item::Stack>; 4],
     held: Option<crate::item::Stack>,
     sneak: bool,
-) -> Vec<Vertex> {
+) -> Vec<([Vertex; 4], Vec<Vertex>)> {
     let a = (dx / 40.0).atan();
     let b = (dy / 40.0).atan();
     let yaw_offset = a * 20.0;
@@ -1628,11 +1629,83 @@ pub fn player_gui(
     m = mul(&m, &sc(-1.0, -1.0, 1.0));
     m = mul(&m, &sc(0.9375, 0.9375, 0.9375));
     m = mul(&m, &translate(0.0, -24.0 / 16.0 - 0.0078125, 0.0));
-    let mut quads = Vec::new();
-    for (raw, tint) in player_layers(atlas, &m, &pose, armor, held, false, [0; 4], [1.0; 4], None) {
-        quads.extend(gui_quads(raw, &light_m, tint));
+    // each face with the glint over it when its armour is enchanted
+    // (RendererLivingEntity's pass 15: two layers of
+    // enchanted_item_glint, glBlendFunc(GL_SRC_COLOR, GL_ONE), unlit)
+    let mut faces: Vec<([Vertex; 4], Vec<Vertex>)> = Vec::new();
+    for (raw, tint, glint) in player_layers(atlas, &m, &pose, armor, held, false, [0; 4], [1.0; 4], None) {
+        for q in gui_quads(raw, &light_m, tint) {
+            // only over the armour's own pixels (the glint's GL_EQUAL depth
+            // test, there being no depth here)
+            let g = glint.map_or(Vec::new(), |r| {
+                let pieces: Vec<Vertex> = opaque_pieces(&q, &atlas.mips[0]).into_iter().flatten().collect();
+                super::entities::armor_glint_vertices(&pieces, r, age)
+            });
+            faces.push((q, g));
+        }
     }
-    sort_quads(quads)
+    let depth = |q: &[Vertex; 4]| q.iter().map(|v| v.pos[2]).sum::<f32>();
+    faces.sort_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
+    faces
+}
+
+/// The parts of face `q` (an axis-aligned texel rectangle of the atlas
+/// image `img`) whose texels pass `glAlphaFunc(GL_GREATER, 0.1)`: one
+/// quad per run of such texels in a row, positions and UVs interpolated.
+fn opaque_pieces(q: &[Vertex; 4], img: &[u8]) -> Vec<[Vertex; 4]> {
+    let size = super::atlas::ATLAS_SIZE as f32;
+    // which corner parameter (a: 0 to 1, b: 0 to 3) carries u, and v
+    let u_on_a = (q[1].uv[0] - q[0].uv[0]).abs() > (q[3].uv[0] - q[0].uv[0]).abs();
+    let (ua, ub) = if u_on_a { (q[0].uv[0], q[1].uv[0]) } else { (q[0].uv[0], q[3].uv[0]) };
+    let (va, vb) = if u_on_a { (q[0].uv[1], q[3].uv[1]) } else { (q[0].uv[1], q[1].uv[1]) };
+    if (ub - ua).abs() < 1e-9 || (vb - va).abs() < 1e-9 {
+        return Vec::new();
+    }
+    let tx0 = (ua.min(ub) * size).round() as i32;
+    let tx1 = (ua.max(ub) * size).round() as i32;
+    let ty0 = (va.min(vb) * size).round() as i32;
+    let ty1 = (va.max(vb) * size).round() as i32;
+    let opaque = |x: i32, y: i32| {
+        let k = ((y as usize) * super::atlas::ATLAS_SIZE as usize + x as usize) * 4 + 3;
+        img.get(k).is_some_and(|&a| a as f32 > 0.1 * 255.0)
+    };
+    // a point of the face from its texture coordinates
+    let at = |u: f32, v: f32| {
+        let pu = (u - ua) / (ub - ua);
+        let pv = (v - va) / (vb - va);
+        let (a, b) = if u_on_a { (pu, pv) } else { (pv, pu) };
+        let mut p = [0.0f32; 3];
+        for (c, pc) in p.iter_mut().enumerate() {
+            *pc = (1.0 - a) * (1.0 - b) * q[0].pos[c]
+                + a * (1.0 - b) * q[1].pos[c]
+                + a * b * q[2].pos[c]
+                + (1.0 - a) * b * q[3].pos[c];
+        }
+        Vertex {
+            pos: p,
+            uv: [u, v],
+            color: q[0].color,
+            light: q[0].light,
+        }
+    };
+    let mut out = Vec::new();
+    for y in ty0..ty1 {
+        let mut x = tx0;
+        while x < tx1 {
+            if !opaque(x, y) {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < tx1 && opaque(x, y) {
+                x += 1;
+            }
+            let (u0, u1) = (start as f32 / size, x as f32 / size);
+            let (v0, v1) = (y as f32 / size, (y + 1) as f32 / size);
+            out.push([at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)]);
+        }
+    }
+    out
 }
 
 /// Model quads (both windings, from `Draw`) as a GUI draws them: one
@@ -2065,7 +2138,7 @@ pub fn player_layers(
     light: [u8; 4],
     tint: [f32; 4],
     glint_age: Option<f32>,
-) -> Vec<(Vec<Vertex>, Option<[f32; 4]>)> {
+) -> Vec<(Vec<Vertex>, Option<[f32; 4]>, Option<[f32; 4]>)> {
     let mut layers = Vec::new();
     {
         let mut raw = Vec::new();
@@ -2078,7 +2151,7 @@ pub fn player_layers(
         for p in biped_pose(pose, 0.0) {
             render(&mut d, m, &p);
         }
-        layers.push((raw, Some(tint)));
+        layers.push((raw, Some(tint), None));
     }
     for pass in 0..4 {
         // armorItemInSlot(3 - pass)
@@ -2099,12 +2172,11 @@ pub fn player_layers(
             for p in armor_parts(pose, pass) {
                 render(&mut d, m, &p);
             }
-            if let (0, Some(age)) = (layer, glint_age) {
-                if a.is_enchanted() {
-                    super::entities::push_armor_glint(&raw, glint_rect, age);
-                }
+            let glint = (layer == 0 && a.is_enchanted()).then_some(glint_rect);
+            if let (Some(r), Some(age)) = (glint, glint_age) {
+                super::entities::push_armor_glint(&raw, r, age);
             }
-            layers.push((raw, Some(c)));
+            layers.push((raw, Some(c), glint));
         }
     }
     if let Some(hs) = armor[3].filter(|s| !(298..=317).contains(&s.id)) {
@@ -2119,7 +2191,7 @@ pub fn player_layers(
             hs,
             light,
         );
-        layers.push((raw, None));
+        layers.push((raw, None, None));
     }
     if let Some(s) = held {
         let am = arm_matrix(m, pose);
@@ -2132,7 +2204,7 @@ pub fn player_layers(
             raw.extend_from_slice(q);
             raw.extend_from_slice(&[q[3], q[2], q[1], q[0]]);
         }
-        layers.push((raw, None));
+        layers.push((raw, None, None));
     }
     layers
 }

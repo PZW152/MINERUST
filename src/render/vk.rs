@@ -202,7 +202,12 @@ fn fs_ui(i: UiOut) -> @location(0) vec4<f32> {
         // the item glint, wrapped inside its atlas tile (pc.color)
         t = rect_sample(pc.color, i.uv);
     }
-    let c = t * i.color;
+    var c = t * i.color;
+    if (i.sel > 4.5) {
+        // the armour glint's glBlendFunc(GL_SRC_COLOR, GL_ONE) through the
+        // GUI glint's (GL_ONE, GL_ONE)
+        c = vec4<f32>(c.rgb * c.rgb, c.a);
+    }
     if (c.a < 0.004) {
         discard;
     }

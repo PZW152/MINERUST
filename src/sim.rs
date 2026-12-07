@@ -134,6 +134,8 @@ pub enum Command {
     Respawn,
     /// `/give`: adds the stack to the inventory.
     Give(crate::item::Stack),
+    /// Puts armour on (`--give ...:wear`).
+    Wear(crate::item::Stack),
     /// "Leave Bed" (`GuiSleepMP`).
     LeaveBed,
     /// Survival digging started on a block (`C07PacketPlayerDigging` 0:
@@ -1755,6 +1757,12 @@ impl Sim {
             Command::Give(s) => {
                 if s.count > 0 && s.count <= 64 {
                     let _ = self.play.inv.add(s);
+                    self.play.inv_dirty = true;
+                }
+            }
+            Command::Wear(s) => {
+                if let Some(t) = crate::container::armor_type(s.id) {
+                    self.play.inv.armor[3 - t] = Some(s);
                     self.play.inv_dirty = true;
                 }
             }
