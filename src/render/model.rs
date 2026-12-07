@@ -1324,7 +1324,8 @@ fn mob_at(
         }
     }
     // RenderWither.shouldRenderPass: armoured at half health, the blue
-    // texture added on a model a tenth bigger (its scrolling left out)
+    // texture added on a model a tenth bigger, scrolled by the texture
+    // matrix: cos(age * 0.02) * 3 across, age * 0.01 down
     if m.kind == Kind::Wither && m.health <= m.max_health / 2.0 {
         if let Some(t) = tex("wither/wither_invulnerable") {
             let mut glow = Vec::new();
@@ -1341,11 +1342,15 @@ fn mob_at(
             for p in wither(m, &a, partial) {
                 render(&mut d, &mm, &p);
             }
-            super::entities::push_additive(&glow);
+            let age = m.ticks as f32 + partial;
+            // wither_invulnerable.png is 64x64
+            let off = [cos(age * 0.02) * 3.0, age * 0.01];
+            super::entities::push_additive(&super::entities::scroll_wrapped(&glow, t.rect, [1.0, 1.0], off));
         }
     }
     // RenderCreeper.shouldRenderPass: a charged creeper's swirl,
-    // ModelCreeper(2.0) in half grey added on top (its scrolling left out)
+    // ModelCreeper(2.0) in half grey added on top, the texture matrix
+    // moved by age * 0.01 both ways
     if m.kind == Kind::Creeper && m.flags & 256 != 0 {
         if let Some(t) = tex("creeper/creeper_armor") {
             let g = 2.0f32;
@@ -1373,7 +1378,10 @@ fn mob_at(
             for p in &v {
                 render(&mut d, &mat, p);
             }
-            super::entities::push_additive(&glow);
+            let age = m.ticks as f32 + partial;
+            // creeper_armor.png is 64x32: the top half of its atlas cell
+            let off = [age * 0.01, age * 0.01];
+            super::entities::push_additive(&super::entities::scroll_wrapped(&glow, t.rect, [1.0, 0.5], off));
         }
     }
     // RenderSpider.shouldRenderPass: the eyes on the same model, added

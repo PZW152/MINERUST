@@ -4408,6 +4408,7 @@ impl Sim {
                             }
                         }
                         "chest" => m.horse_flags |= 8,
+                        "powered" => m.powered = m.kind == crate::entity::mob::Kind::Creeper,
                         "invisible" => m
                             .potions
                             .add_effect(crate::potion::Effect::new(crate::potion::INVISIBILITY, 6000, 0)),

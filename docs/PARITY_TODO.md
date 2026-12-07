@@ -30,7 +30,6 @@ AI：
 - [ ] `onSpawnWithEgg` 的其餘部分：殭屍的擊退抗性加成、跟隨距離的 `nextGaussian`、
       馬的逐行核對
 - [ ] 區塊的 `InhabitedTime`：Anvil 存檔已讀寫；MINERUST 自己的存檔格式（`level.txt` 世界）還不存，重新載入從 0 開始
-- [ ] 高壓苦力怕的剩餘部分：盔甲層的捲動（目前靜止）
 - [ ] 遊戲規則的剩餘部分：`commandBlockOutput` 只存著（指令方塊未做）
 
 數值與外觀：

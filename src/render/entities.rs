@@ -276,6 +276,73 @@ pub fn push_additive(v: &[Vertex]) {
     ADDITIVE.with(|a| a.borrow_mut().extend_from_slice(v));
 }
 
+/// The quads `v` (UVs inside atlas tile `rect`) with the texture matrix
+/// translated by `off` under GL_REPEAT, as `RenderCreeper` and
+/// `RenderWither` scroll their armour: `ext` is the texture's share of its
+/// square atlas cell (64x32 is `[1, 0.5]`). Each quad is cut where its
+/// shifted coordinates cross a whole texture, and each piece takes its own
+/// wrap, so the sampling stays inside the tile.
+pub fn scroll_wrapped(v: &[Vertex], rect: [f32; 4], ext: [f32; 2], off: [f32; 2]) -> Vec<Vertex> {
+    let (rw, rh) = (rect[2] - rect[0], rect[3] - rect[1]);
+    let st = |p: &Vertex| {
+        [
+            (p.uv[0] - rect[0]) / rw / ext[0] + off[0],
+            (p.uv[1] - rect[1]) / rh / ext[1] + off[1],
+        ]
+    };
+    let mut out = Vec::with_capacity(v.len());
+    for q in v.chunks_exact(4) {
+        let c = [st(&q[0]), st(&q[1]), st(&q[2]), st(&q[3])];
+        // the parameters (a along corner 0 to 1, b along 0 to 3) where a
+        // coordinate crosses a whole number
+        let cuts = |e: usize| {
+            let mut k = vec![0.0f32, 1.0];
+            for d in 0..2 {
+                let (x0, x1) = (c[0][d], c[e][d]);
+                if (x1 - x0).abs() > 1e-6 {
+                    let (lo, hi) = (x0.min(x1), x0.max(x1));
+                    let mut n = lo.floor() + 1.0;
+                    while n < hi {
+                        k.push((n - x0) / (x1 - x0));
+                        n += 1.0;
+                    }
+                }
+            }
+            k.sort_by(f32::total_cmp);
+            k.dedup_by(|x, y| (*x - *y).abs() < 1e-6);
+            k
+        };
+        let (ka, kb) = (cuts(1), cuts(3));
+        let bil = |a: f32, b: f32, f: &dyn Fn(usize) -> f32| {
+            (1.0 - a) * (1.0 - b) * f(0) + a * (1.0 - b) * f(1) + a * b * f(2) + (1.0 - a) * b * f(3)
+        };
+        for i in 0..ka.len() - 1 {
+            for j in 0..kb.len() - 1 {
+                let (am, bm) = ((ka[i] + ka[i + 1]) * 0.5, (kb[j] + kb[j + 1]) * 0.5);
+                let wrap = [
+                    bil(am, bm, &|n| c[n][0]).floor(),
+                    bil(am, bm, &|n| c[n][1]).floor(),
+                ];
+                for (a, b) in [(ka[i], kb[j]), (ka[i + 1], kb[j]), (ka[i + 1], kb[j + 1]), (ka[i], kb[j + 1])] {
+                    let s = (bil(a, b, &|n| c[n][0]) - wrap[0]).clamp(0.0, 1.0);
+                    let t = (bil(a, b, &|n| c[n][1]) - wrap[1]).clamp(0.0, 1.0);
+                    out.push(Vertex {
+                        pos: [
+                            bil(a, b, &|n| q[n].pos[0]),
+                            bil(a, b, &|n| q[n].pos[1]),
+                            bil(a, b, &|n| q[n].pos[2]),
+                        ],
+                        uv: [rect[0] + s * ext[0] * rw, rect[1] + t * ext[1] * rh],
+                        color: q[0].color,
+                        light: q[0].light,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn take_additive() -> Vec<Vertex> {
     ADDITIVE.with(|a| std::mem::take(&mut *a.borrow_mut()))
 }
@@ -1529,5 +1596,41 @@ pub fn leash_rope(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrolled_quads_wrap_inside_their_tile() {
+        // a face covering the whole 64x32 texture, in the top half of a tile
+        let rect = [0.25f32, 0.5, 0.5, 0.75];
+        let corner = |x: f32, y: f32| Vertex {
+            pos: [x, y, 0.0],
+            uv: [rect[0] + x * 0.25, rect[1] + y * 0.125],
+            color: [255; 4],
+            light: [0; 4],
+        };
+        let q = [corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)];
+        // shifted a quarter across and down: cut once each way
+        let v = scroll_wrapped(&q, rect, [1.0, 0.5], [0.25, 0.25]);
+        assert_eq!(v.len(), 16);
+        let mut area = 0.0;
+        for p in v.chunks_exact(4) {
+            area += (p[2].pos[0] - p[0].pos[0]) * (p[2].pos[1] - p[0].pos[1]);
+            for c in p {
+                assert!(c.uv[0] >= rect[0] - 1e-6 && c.uv[0] <= rect[2] + 1e-6);
+                assert!(c.uv[1] >= rect[1] - 1e-6 && c.uv[1] <= rect[1] + 0.125 + 1e-6);
+                // the texture coordinate is the position plus the shift, wrapped
+                let s = (c.uv[0] - rect[0]) / 0.25;
+                let want = (c.pos[0] + 0.25) - ((p[0].pos[0] + p[2].pos[0]) * 0.5 + 0.25).floor();
+                assert!((s - want).abs() < 1e-5, "{s} {want}");
+            }
+        }
+        assert!((area - 1.0).abs() < 1e-5);
+        // no shift across a whole texture: one piece
+        assert_eq!(scroll_wrapped(&q, rect, [1.0, 0.5], [3.0, 1.0]).len(), 4);
     }
 }
