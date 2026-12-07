@@ -836,6 +836,8 @@ struct App {
     shift: bool,
     ctrl: bool,
     shot_taken: Option<Instant>,
+    /// When the test setup was seen applied (MINERUST_DRAIN).
+    setup_seen: Option<Instant>,
     /// `MINERUST_SHOT_BURST=n`: n more screenshots 0.1 s apart after the
     /// first (`<name>_1.png` ...), to see motion.
     shots_burst: u32,
@@ -1520,7 +1522,20 @@ impl ApplicationHandler for App {
                         b.last = now;
                     }
                     if let Some((path, wait)) = &self.opts.auto_shot {
-                        let elapsed = self.started.elapsed().as_secs_f64();
+                        // with MINERUST_DRAIN the wait starts once the test
+                        // setup has been applied
+                        let drain = std::env::var_os("MINERUST_DRAIN").is_some();
+                        if drain
+                            && self.setup_seen.is_none()
+                            && sim::SETUP_DONE.load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            self.setup_seen = Some(Instant::now());
+                        }
+                        let elapsed = match (drain, self.setup_seen) {
+                            (false, _) => self.started.elapsed().as_secs_f64(),
+                            (true, Some(t)) => t.elapsed().as_secs_f64(),
+                            (true, None) => 0.0,
+                        };
                         if self.shot_taken.is_none()
                             && elapsed >= *wait
                             && (g.idle()
@@ -1695,6 +1710,7 @@ fn main() {
         shift: false,
         ctrl: false,
         shot_taken: None,
+        setup_seen: None,
         shots_burst: 0,
         error: None,
     };

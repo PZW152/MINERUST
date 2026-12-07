@@ -3853,6 +3853,15 @@ impl Sim {
         if self.world.total_time < 20 || DONE.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
+        // MINERUST_DRAIN: the test setup waits for the world's generation
+        // backlog of scheduled updates to drain, as the game has by the time
+        // a player could act (else a flowing liquid set here waits behind it)
+        if std::env::var_os("MINERUST_DRAIN").is_some()
+            && self.world.tick_backlog()
+            && self.world.total_time < 4000
+        {
+            return;
+        }
         {
             let (f, _) = self.play.player;
             let (cx, cz) = ((f[0].floor() as i32) >> 4, (f[2].floor() as i32) >> 4);
@@ -3865,6 +3874,7 @@ impl Sim {
             }
         }
         DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+        SETUP_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
         // CommandEffect: id, seconds (30), amplifier (0)
         if let Ok(list) = std::env::var("MINERUST_EFFECT") {
             for e in list.split(',') {
@@ -5761,6 +5771,8 @@ pub static ACTIONS_DONE: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 /// Server ticks run and the nanoseconds they took (the F3 graph's
 /// `tickTimeArray`; read by the benchmark).
 pub static TICK_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The command-line test setup (`--setblock`, `--summon`, ...) has been applied.
+pub static SETUP_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static TICK_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static TICK_WORST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -8237,6 +8249,25 @@ mod tests {
         assert!(ids.contains(&(6, 2)) && ids.contains(&(390, 0)), "{ids:?}");
         assert!(sim.play.tiles.get(&at).is_none());
         assert_eq!(crate::play::pick_item(140, 0, 0, None), Some((390, 0, false)));
+    }
+
+    /// BlockDynamicLiquid.onBlockAdded schedules the flow: flowing water set
+    /// on a floor spreads to its neighbours.
+    #[test]
+    fn set_flowing_water_spreads() {
+        let (mut sim, x, y, z) = redstone_sim();
+        for dx in -4..5 {
+            for dz in -4..5 {
+                sim.world.set_block(x + dx, y, z + dz, block::STONE, 0, 3);
+                sim.world.set_block(x + dx, y + 1, z + dz, block::AIR, 0, 3);
+            }
+        }
+        sim.world.set_block(x, y + 1, z, block::FLOWING_WATER, 0, 3);
+        for _ in 0..30 {
+            sim.step(&[], &mut Vec::new());
+        }
+        assert!(block::material(sim.world.block(x + 1, y + 1, z)).is_liquid(), "spread east");
+        assert!(block::material(sim.world.block(x + 3, y + 1, z)).is_liquid(), "three out");
     }
 
     /// A stone floor with nothing on it around the test site.

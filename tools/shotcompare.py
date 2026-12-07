@@ -187,14 +187,29 @@ SCENES = {
         [f"{-246 + 2 * i} 96 136 64 {(1, 3)[i % 2] | 4}" for i in range(4)] +
         [f"{-246 + 2 * i} 97 136 64 {8 | (i // 2)}" for i in range(4)] +
         ["-238 96 136 64 1", "-238 97 136 64 8"])),
-    # RenderPainting and RenderItemFrame on a wall: four paintings, framed
-    # items as sprites and a block in each rotation, and an empty frame.
     "doorway_close": dict(seed=12345, time=6000, pos=(-242.5, 96.0, 137.7), look=(180.0, 10.0), setblock=";".join(
         [f"{x} 95 {z} 1" for x in range(-250, -234) for z in range(131, 142)] +
         [f"{x} {y} 136 5 0" for x in range(-250, -234) for y in (96, 97, 98) if x not in (-246, -244, -242, -240, -238)] +
         [f"{-246 + 2 * i} 96 136 64 {(1, 3)[i % 2] | 4}" for i in range(4)] +
         [f"{-246 + 2 * i} 97 136 64 {8 | (i // 2)}" for i in range(4)] +
         ["-238 96 136 64 1", "-238 97 136 64 8"])),
+    # a room's furniture against a plank wall: wall torches, a ladder, buttons, a lever, open and
+    # closed trapdoors, carpets, pressure plates, a fence and gate, panes, signs, a bookshelf
+    "room": dict(seed=12345, time=6000, pos=(-242.5, 96.0, 132.5), look=(0.0, 15.0), setblock=";".join(
+        [f"{x} 95 {z} 5" for x in range(-250, -234) for z in range(130, 141)] +
+        [f"{x} {y} 138 5 0" for x in range(-250, -234) for y in (96, 97, 98, 99)] +
+        ["-248 97 137 50 4", "-246 96 137 65 2", "-246 97 137 65 2", "-246 98 137 65 2",
+         "-244 97 137 77 4", "-243 97 137 143 4", "-242 97 137 69 4",
+         "-241 96 137 96 1", "-240 97 137 96 5", "-239 96 137 96 13",
+         "-238 96 136 171 14", "-237 96 136 171 4", "-238 96 135 72 0", "-236 96 135 70 0",
+         "-249 96 135 85 0", "-249 96 134 85 0", "-249 96 133 107 1",
+         "-247 96 134 102 0", "-247 97 134 102 0", "-246 96 134 102 0",
+         "-244 96 135 63 4", "-243 98 137 68 2", "-245 96 137 47 0", "-237 97 137 76 4"])),
+    # renderBlockLiquid: still water in a pit, flowing water from a source down a step, lava flowing on stone
+    "liquids": dict(seed=12345, time=6000, drain=True, pos=(-242.5, 98.6, 131.5), look=(0.0, 35.0), setblock=";".join(
+        [f"{x} {y} {z} 1" for x in range(-250, -234) for z in range(131, 142) for y in (94, 95)] +
+        [f"{x} 95 {z} 9" for x in range(-249, -246) for z in range(133, 136)] +
+        ["-244 96 134 1", "-244 97 134 8", "-240 96 135 11"])),
     # RenderPainting and RenderItemFrame on a wall: four paintings, framed
     # items as sprites and a block in each rotation, and an empty frame.
     "hanging": dict(seed=12345, time=6000, pos=(-242.5, 97.0, 131.5), look=(0.0, 5.0), setblock=";".join(
@@ -261,8 +276,12 @@ def run_minerust(exe: Path, scene: dict, png: Path, game: Path):
            "--time", str(scene["time"]), "--freeze-time", "--creative",
            "--pos", str(x), str(y), str(z), "--look", str(yaw), str(pitch), *flags,
            "--screenshot", str(png), str(SETTLE)]
+    # "drain": set the blocks once the world's generation backlog of scheduled
+    # updates is worked off (the vanilla harness sets them later in the
+    # world's life), and count the settle time from there
+    env = dict(os.environ, MINERUST_DRAIN="1") if scene.get("drain") else None
     with open(game / "minerust.log", "w", encoding="utf-8") as log:
-        subprocess.run(cmd, cwd=game, stdout=log, stderr=subprocess.STDOUT, timeout=300)
+        subprocess.run(cmd, cwd=game, stdout=log, stderr=subprocess.STDOUT, timeout=300, env=env)
 
 
 def compare(vanilla: Path, minerust: Path, folder: Path):

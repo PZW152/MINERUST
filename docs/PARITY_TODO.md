@@ -49,6 +49,7 @@ AI：
       （`BlockChest.isOcelotSittingOnTop`）；漏斗礦車吸物品
 - [ ] 睡覺時的玩家模型（`RenderPlayer.renderLivingAt` 的 renderOffset 與 `rotateCorpse`）：原版 `RenderGlobal` 睡覺時也畫自己，但 shotcompare 場景 `sleep` 裡原版第一人稱看不到身體；照原始碼移植後這裡會在眼前看到臉（差異 5.0 對 2.1），原因未查出，目前不畫。只有別的玩家看得到，單人遊戲看不出差別
 
+
 放置與掉落：
 - [ ] 客戶端預測：有朝向或需依附的方塊（原木、火把、樓梯、半磚、門……，要把 `play.rs` 決定中繼值的邏輯抽成兩端共用）、
       沙與礫石、TNT、雙層植物的另一半

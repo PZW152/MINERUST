@@ -2055,6 +2055,13 @@ impl ServerWorld {
         self.ticking_now.clear();
     }
 
+    /// Scheduled updates already due and still waiting: the backlog the
+    /// 1000-a-tick limit of `tickUpdates` leaves, as after a new world's
+    /// generation (every gravel vein schedules its blocks).
+    pub fn tick_backlog(&self) -> bool {
+        self.ticks.first().is_some_and(|t| t.time < self.total_time)
+    }
+
     /// Re-queues a scheduled update read from a save file.
     pub fn restore_tick(&mut self, x: i32, y: i32, z: i32, id: u8, delay: i64) {
         if self.tick_keys.insert((x, y, z, id)) {
