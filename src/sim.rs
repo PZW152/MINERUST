@@ -8297,6 +8297,38 @@ mod tests {
         }
     }
 
+    /// EntityMinecartHopper.captureDroppedItems: a hopper cart on a rail
+    /// takes the item lying beside it and the item resting above it.
+    #[test]
+    fn hopper_cart_picks_up_items() {
+        use crate::entity::minecart::{CartKind, Minecart};
+        use crate::entity::vehicle::{Tracked, Vehicle};
+        let (mut sim, x, y, z) = redstone_sim();
+        for dx in -3..4 {
+            for dz in -3..4 {
+                sim.world.set_block(x + dx, y, z + dz, block::STONE, 0, 3);
+                for dy in 1..4 {
+                    sim.world.set_block(x + dx, y + dy, z + dz, block::AIR, 0, 3);
+                }
+            }
+        }
+        sim.world.set_block(x, y + 1, z, block::RAIL, 0, 3);
+        let id = sim.alloc_vehicle_id();
+        let c = Minecart::at(id, CartKind::Hopper, x as f64 + 0.5, y as f64 + 1.0625, z as f64 + 0.5, 7);
+        sim.play.vehicles.push(Tracked::new(Vehicle::Cart(c)));
+        let it = crate::entity::item::ItemEntity::new(900, crate::item::Stack::new(264, 0, 3), [x as f64 + 1.1, y as f64 + 1.0, z as f64 + 0.5]);
+        sim.play.items.push(it);
+        for _ in 0..10 {
+            sim.step(&[], &mut Vec::new());
+        }
+        let slots = match &sim.play.vehicles.iter().find(|v| v.v.id() == id).unwrap().v {
+            Vehicle::Cart(c) => c.slots.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(slots[0].map(|s| (s.id, s.count)), Some((264, 3)), "{slots:?}");
+        assert!(sim.play.items.iter().all(|i| i.e.dead || i.stack.id != 264));
+    }
+
     /// A stone floor with nothing on it around the test site.
     /// A fence round the platform so wandering mobs stay on it.
     fn fence_in(sim: &mut Sim, x: i32, y: i32, z: i32) {

@@ -389,7 +389,9 @@ impl Play {
             moved = self.transfer_items_out(w, p, meta & 7);
         }
         if !full {
-            moved = self.capture_dropped_items(w, p) || moved;
+            let me = InvRef::Tiles(vec![p]);
+            let at = [p[0] as f64, p[1] as f64, p[2] as f64];
+            moved = self.capture_dropped_items(w, &me, at) || moved;
         }
         if moved {
             if let Some(Tile::Hopper { cooldown, .. }) = self.tiles.get_mut(&p) {
@@ -444,13 +446,14 @@ impl Play {
         false
     }
 
-    /// `captureDroppedItems`: from the inventory above, else the first
-    /// item entity in the block above.
-    fn capture_dropped_items(&mut self, w: &mut ServerWorld, p: Pos) -> bool {
+    /// `captureDroppedItems(IHopper)`: from the inventory above, else the
+    /// first item entity in the unit box above the hopper's position (a
+    /// hopper block's corner, a hopper minecart's centre).
+    fn capture_dropped_items(&mut self, w: &mut ServerWorld, me: &InvRef, at: [f64; 3]) -> bool {
+        let me = me.clone();
         let mut r = std::mem::replace(&mut w.rand, JavaRandom::new(0));
-        let src = self.inventory_at(w, p[0] as f64, (p[1] + 1) as f64, p[2] as f64, &mut r);
+        let src = self.inventory_at(w, at[0], at[1] + 1.0, at[2], &mut r);
         w.rand = r;
-        let me = InvRef::Tiles(vec![p]);
         if let Some(src) = src {
             let side = 0;
             if self.is_empty_inventory(&src, side) {
@@ -486,8 +489,8 @@ impl Play {
         }
         // getItems: EntityItem in [x, x + 1) x [y + 1, y + 2) x [z, z + 1)
         let area = crate::entity::player::Aabb {
-            min: [p[0] as f64, (p[1] + 1) as f64, p[2] as f64],
-            max: [(p[0] + 1) as f64, (p[1] + 2) as f64, (p[2] + 1) as f64],
+            min: [at[0], at[1] + 1.0, at[2]],
+            max: [at[0] + 1.0, at[1] + 2.0, at[2] + 1.0],
         };
         let Some(i) = self
             .items
@@ -496,9 +499,13 @@ impl Play {
         else {
             return false;
         };
-        // putDropInInventoryAllSlots
+        self.put_drop_in(&me, i)
+    }
+
+    /// `TileEntityHopper.putDropInInventoryAllSlots`
+    fn put_drop_in(&mut self, me: &InvRef, i: usize) -> bool {
         let s = self.items[i].stack;
-        match self.push_items(&me, s, -1) {
+        match self.push_items(me, s, -1) {
             Some(rest) => {
                 self.items[i].stack = rest;
                 false
@@ -506,6 +513,40 @@ impl Play {
             None => {
                 self.items[i].e.dead = true;
                 true
+            }
+        }
+    }
+
+    /// `EntityMinecartHopper.onUpdate` after the cart has moved: while not
+    /// switched off by a powered activator rail, every 4 ticks it takes an
+    /// item from the inventory or the item above, and any tick the first
+    /// item entity touching it.
+    pub fn hopper_cart_tick(&mut self, w: &mut ServerWorld, i: usize) {
+        use crate::entity::minecart::CartKind;
+        let (id, at, bb) = match &mut self.vehicles[i].v {
+            Vehicle::Cart(c) if c.kind == CartKind::Hopper && !c.e.dead && c.blocked => {
+                c.transfer -= 1;
+                if c.transfer > 0 {
+                    return;
+                }
+                c.transfer = 0;
+                (c.id, c.e.pos, c.e.bb)
+            }
+            _ => return,
+        };
+        let me = InvRef::Cart(id);
+        if self.capture_dropped_items(w, &me, at) {
+            if let Vehicle::Cart(c) = &mut self.vehicles[i].v {
+                c.transfer = 4;
+            }
+            self.inv_dirty = true;
+            return;
+        }
+        // selectEntitiesWithinAABB(EntityItem, boundingBox.expand(0.25, 0, 0.25))
+        let area = crate::entity::base::Ent::expand(&bb, 0.25, 0.0, 0.25);
+        if let Some(k) = self.items.iter().position(|it| !it.e.dead && it.bb().intersects(&area)) {
+            if self.put_drop_in(&me, k) {
+                self.inv_dirty = true;
             }
         }
     }

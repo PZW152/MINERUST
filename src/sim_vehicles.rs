@@ -742,6 +742,7 @@ impl Sim {
                     c.tick(&mut self.world, false, rider, &others, &mut fx, &mut outs);
                     let _ = fall0;
                     self.cart_outs(play, i, outs);
+                    play.hopper_cart_tick(&mut self.world, i);
                 }
             }
             if let (Some(d), true) = (fell, rider.is_some()) {
