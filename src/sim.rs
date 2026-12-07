@@ -2640,7 +2640,10 @@ impl Sim {
             self.play.inv_dirty = false;
             events.push(Event::Inventory(Box::new(self.play.view())));
         }
-        events.push(Event::Items(self.play.item_views()));
+        let mut items = self.play.item_views();
+        let feet = self.play.player.0;
+        items.retain(|i| self.tracked(feet, i.pos, 64.0));
+        events.push(Event::Items(items));
         events.push(Event::Throwables(
             self.mobs
                 .throwables
@@ -3891,6 +3894,16 @@ impl Sim {
         (to, pos, yaw, pitch, motion)
     }
 
+    /// `EntityTrackerEntry.updatePlayerEntity`: an entity is sent while it
+    /// is within its tracking range of the player on both x and z, the
+    /// range no more than `getFurthestViewableBlock` (view distance * 16 -
+    /// 16).
+    fn tracked(&self, f: [f64; 3], pos: [f64; 3], range: f64) -> bool {
+        // PlayerManager keeps the view distance within 3 and 15
+        let r = range.min((self.view.clamp(3, 15) * 16 - 16) as f64);
+        (pos[0] - f[0]).abs() <= r && (pos[2] - f[2]).abs() <= r
+    }
+
     /// Creates the world of a dimension (or fetches it from the parked ones).
     fn take_world(&mut self, dim: i32) -> Parked {
         if let Some(i) = self.parked.iter().position(|p| p.dim == dim) {
@@ -4876,12 +4889,20 @@ impl Sim {
         if !states.is_empty() {
             events.push(Event::EntityStatus(states));
         }
-        let r2 = ((self.view + 1) * 16) as f64;
         let views: Vec<MobView> = self
             .mobs
             .list
             .iter()
-            .filter(|m| (m.pos[0] - feet[0]).abs() < r2 && (m.pos[2] - feet[2]).abs() < r2)
+            .filter(|m| {
+                // EntityTracker.trackEntity: squids 64, the dragon 160, the
+                // other mobs (IAnimals) 80
+                let range = match m.kind {
+                    crate::entity::mob::Kind::Squid => 64.0,
+                    crate::entity::mob::Kind::EnderDragon => 160.0,
+                    _ => 80.0,
+                };
+                self.tracked(feet, m.pos, range)
+            })
             .map(|m| MobView {
                 id: m.id,
                 kind: m.kind,
@@ -4988,6 +5009,7 @@ impl Sim {
             .mobs
             .arrows
             .iter()
+            .filter(|a| self.tracked(feet, a.e.pos, 64.0))
             .map(|a| ArrowView {
                 burning: a.e.fire > 0,
                 pos: a.e.pos,
