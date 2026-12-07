@@ -39,7 +39,7 @@ AI：
 - [ ] `getEyeHeight` 的各職業覆寫（狼 `height × 0.8` 等）
 - [ ] 生物裝備耗損到壞掉時保留數量 0 的物品堆（原版行為）
 - [ ] 實體依區塊分組（`Chunk.entityLists`），影響 `getEntitiesWithinAABB` 的順序與推擠的順序
-- [ ] 實體（生物、掉落物、箭、礦車）穿越傳送門（`Entity.travelToDimension`），目前只有玩家會傳送
+- [ ] 生物、箭與丟擲物、掉落方塊穿越傳送門（`Entity.travelToDimension`；掉落物、礦車、船、經驗球已完成）；玩家走進傳送門時的 `teleportDirection`（`dimension.rs` 的 `place_in` 固定用 0）
 
 ## 3. 方塊與世界
 

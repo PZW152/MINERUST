@@ -76,6 +76,16 @@ impl Vehicle {
     pub fn dead(&self) -> bool {
         self.e().dead
     }
+    /// A new entity id (the copy `travelToDimension` makes in the other world).
+    pub fn set_id(&mut self, id: u32) {
+        match self {
+            Vehicle::Boat(b) => b.id = id,
+            Vehicle::Cart(c) => c.id = id,
+            Vehicle::Orb(o) => o.id = id,
+            Vehicle::Hang(h) => h.id = id,
+            Vehicle::Rocket(r) => r.id = id,
+        }
+    }
     pub fn ridden(&self) -> bool {
         match self {
             Vehicle::Boat(b) => b.ridden,

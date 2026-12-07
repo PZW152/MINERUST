@@ -2268,6 +2268,8 @@ impl Sim {
             self.unload_far();
         }
         let mut play = std::mem::replace(&mut self.play, Play::new(GameMode::Survival));
+        // Entity.onEntityUpdate's portal part, before the entities move
+        self.portal_entities(&mut play);
         play.tick(&mut self.world);
         // ContainerHorseInventory.canInteractWith: alive and within 8
         if let crate::play::Open::Horse(id, ..) = play.open {
@@ -3679,6 +3681,127 @@ impl Sim {
                 m.home_dist = z.radius as f32;
             }
         }
+    }
+
+    /// The portal part of `Entity.onEntityUpdate` and `travelToDimension`
+    /// for the entities that are not players or mobs: a dropped item, a
+    /// minecart, a boat or an experience orb that has stood in a Nether
+    /// portal (or touched an End portal) is copied into the other world.
+    fn portal_entities(&mut self, play: &mut Play) {
+        use crate::entity::vehicle::Vehicle;
+        let dim = self.dim;
+        let mut items = Vec::new();
+        for it in play.items.iter_mut() {
+            if !it.e.dead {
+                if let Some(to) = it.e.portal_step(dim) {
+                    items.push((it.id, to));
+                }
+            }
+        }
+        let mut vehicles = Vec::new();
+        for v in play.vehicles.iter_mut() {
+            if v.v.dead() || matches!(v.v, Vehicle::Hang(_) | Vehicle::Rocket(_)) {
+                continue;
+            }
+            let ridden = v.v.ridden() || self.riding == Some(v.v.id());
+            let e = v.v.e_mut();
+            if ridden {
+                // a ridden entity stays (and the rider is no player here)
+                e.in_portal = false;
+                e.in_end_portal = false;
+            }
+            if let Some(to) = e.portal_step(dim) {
+                vehicles.push((v.v.id(), to));
+            }
+        }
+        for (id, to) in items {
+            let Some(i) = play.items.iter().position(|it| it.id == id) else { continue };
+            let mut it = play.items.remove(i);
+            it.id = play.next_item;
+            play.next_item += 1;
+            let to = self.arrive(&mut it.e, to);
+            if let Some(p) = self.parked.iter_mut().find(|p| p.dim == to) {
+                p.items.push(it);
+            }
+        }
+        for (id, to) in vehicles {
+            let Some(i) = play.vehicles.iter().position(|v| v.v.id() == id) else { continue };
+            let mut t = play.vehicles.remove(i);
+            let nid = self.alloc_vehicle_id();
+            t.v.set_id(nid);
+            let to = self.arrive(t.v.e_mut(), to);
+            if let Some(p) = self.parked.iter_mut().find(|p| p.dim == to) {
+                p.vehicles.push(t);
+            }
+        }
+    }
+
+    /// `ServerConfigurationManager.transferEntityToWorld` and the rest of
+    /// `Entity.travelToDimension`: places an entity leaving this world in
+    /// the world of `to` (the End's portal from the End leads to the
+    /// overworld's spawn point) and returns the dimension it reached.
+    fn arrive(&mut self, e: &mut crate::entity::base::Ent, to: i32) -> i32 {
+        let from = self.dim;
+        let to = if from == 1 && to == 1 { 0 } else { to };
+        let mut park = self.take_world(to);
+        let load = |w: &mut ServerWorld, p: [f64; 3]| {
+            let (cx, cz) = ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
+            for dx in -2..=2 {
+                for dz in -2..=2 {
+                    w.load_chunk(cx + dx, cz + dz);
+                }
+            }
+        };
+        let (mut pos, mut yaw, mut pitch) = (e.pos, e.yaw, e.pitch);
+        if from == 1 {
+            // out of the End: the spawn point, on its top solid or liquid block
+            let s = self.spawn;
+            let (sx, sz) = (s[0].floor() as i32, s[2].floor() as i32);
+            load(&mut park.world, s);
+            let top = park.world.top_solid_or_liquid(sx, sz);
+            pos = [sx as f64, top as f64, sz as f64];
+        } else {
+            match to {
+                -1 => {
+                    pos[0] /= 8.0;
+                    pos[2] /= 8.0;
+                }
+                0 => {
+                    pos[0] *= 8.0;
+                    pos[2] *= 8.0;
+                }
+                _ => {
+                    // WorldProviderEnd.getEntrancePortalLocation
+                    pos = [100.0, 50.0, 0.0];
+                    yaw = 90.0;
+                    pitch = 0.0;
+                }
+            }
+            pos[0] = pos[0].clamp(-29999872.0, 29999872.0);
+            pos[2] = pos[2].clamp(-29999872.0, 29999872.0);
+            load(&mut park.world, pos);
+            let (p, y, m) = crate::dimension::place_entity(
+                &mut park.world,
+                &mut park.teleport_rand,
+                pos,
+                yaw,
+                e.teleport_direction,
+                e.motion,
+            );
+            pos = p;
+            yaw = y;
+            e.motion = m;
+            if to == 1 {
+                pitch = 0.0;
+            }
+        }
+        e.set_location_and_angles(pos[0], pos[1], pos[2], yaw, pitch);
+        e.prev = e.pos;
+        e.in_portal = false;
+        e.in_end_portal = false;
+        e.portal_counter = 0;
+        self.parked.push(park);
+        to
     }
 
     /// Creates the world of a dimension (or fetches it from the parked ones).
@@ -10954,6 +11077,45 @@ mod tests {
             (ppos[0] - inside[0]).abs() < 3.0 && (ppos[2] - inside[2]).abs() < 3.0,
             "{ppos:?}"
         );
+    }
+
+    /// Entity.travelToDimension for an item: dropped into a lit portal it
+    /// reaches the Nether on its second tick there, at an eighth of the
+    /// distance, in a portal built for it; the player stays behind.
+    #[test]
+    fn items_travel_through_nether_portals() {
+        let (mut sim, x, y, z) = redstone_sim();
+        let w = &mut sim.world;
+        for i in 0..4 {
+            w.set_block(x + i, y, z, block::OBSIDIAN, 0, 3);
+            w.set_block(x + i, y + 4, z, block::OBSIDIAN, 0, 3);
+        }
+        for j in 1..4 {
+            w.set_block(x, y + j, z, block::OBSIDIAN, 0, 3);
+            w.set_block(x + 3, y + j, z, block::OBSIDIAN, 0, 3);
+        }
+        w.set_block(x + 1, y + 1, z, block::FIRE, 0, 3);
+        assert_eq!(sim.world.block(x + 1, y + 1, z), block::PORTAL);
+        let at = [x as f64 + 1.5, (y + 1) as f64 + 0.2, z as f64 + 0.5];
+        let mut it = crate::entity::item::ItemEntity::new(950, crate::item::Stack::new(264, 0, 1), at);
+        it.e.motion = [0.0; 3];
+        sim.play.items.push(it);
+        let away = [x as f64 + 8.5, (y + 1) as f64, z as f64 + 8.5];
+        for _ in 0..6 {
+            sim.step(&[Command::Player(away, [0.0, 0.0], false)], &mut Vec::new());
+        }
+        assert_eq!(sim.dim, 0, "the player stays");
+        assert!(sim.play.items.iter().all(|i| i.stack.id != 264 || i.e.dead), "gone from here");
+        let nether = sim.parked.iter_mut().find(|p| p.dim == -1).expect("the Nether was made");
+        let it = nether.items.iter().find(|i| i.stack.id == 264).expect("arrived");
+        assert!((it.e.pos[0] - at[0] / 8.0).abs() < 20.0 && (it.e.pos[2] - at[2] / 8.0).abs() < 20.0, "{:?}", it.e.pos);
+        // placeInExistingPortal puts it on the portal's edge
+        let [px, py, pz] = it.e.pos.map(|v| v.floor() as i32);
+        let near = (-1..=1).any(|a| {
+            (-1..=1).any(|b| (-1..=1).any(|c| nether.world.peek_block(px + a, py + b, pz + c) == block::PORTAL))
+        });
+        assert!(near, "at the new portal");
+        assert!(it.e.time_until_portal > 0, "cooling down");
     }
 
     #[test]

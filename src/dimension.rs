@@ -238,6 +238,150 @@ pub fn make_portal(w: &mut ServerWorld, r: &mut JavaRandom, pos: [f64; 3]) {
     }
 }
 
+/// `Teleporter.placeInPortal` for an entity that is not a player: in the
+/// End onto the obsidian platform (standing still); elsewhere into the
+/// nearest portal, building one if there is none, its motion turned with
+/// the portal (`placeInExistingPortal`, by `getTeleportDirection`).
+/// Returns the position, yaw and motion.
+pub fn place_entity(
+    w: &mut ServerWorld,
+    r: &mut JavaRandom,
+    pos: [f64; 3],
+    yaw: f32,
+    facing: i32,
+    motion: [f64; 3],
+) -> ([f64; 3], f32, [f64; 3]) {
+    if w.provider.dim == 1 {
+        return (end_platform(w, pos), yaw, [0.0; 3]);
+    }
+    // find_portal also loads the stored chunks in reach
+    if find_portal(w, pos, yaw).is_none() {
+        make_portal(w, r, pos);
+    }
+    match find_portal_at(w, pos) {
+        Some(at) => place_in_turning(w, at, yaw, facing, motion),
+        None => (pos, yaw, motion),
+    }
+}
+
+/// The portal block `find_portal` would pick.
+fn find_portal_at(w: &mut ServerWorld, pos: [f64; 3]) -> Option<[i32; 3]> {
+    let (px, pz) = (math::floor_double(pos[0]), math::floor_double(pos[2]));
+    let r = 128;
+    let mut best = -1.0f64;
+    let mut at = [0i32; 3];
+    let top = if w.provider.dim == -1 { 127 } else { 255 };
+    for x in px - r..=px + r {
+        let dx = x as f64 + 0.5 - pos[0];
+        for z in pz - r..=pz + r {
+            if !w.chunk_exists(x >> 4, z >> 4) {
+                continue;
+            }
+            let dz = z as f64 + 0.5 - pos[2];
+            let mut y = top;
+            while y >= 0 {
+                if w.peek_block(x, y, z) == block::PORTAL {
+                    while w.peek_block(x, y - 1, z) == block::PORTAL {
+                        y -= 1;
+                    }
+                    let dy = y as f64 + 0.5 - pos[1];
+                    let d = dx * dx + dy * dy + dz * dz;
+                    if best < 0.0 || d < best {
+                        best = d;
+                        at = [x, y, z];
+                    }
+                }
+                y -= 1;
+            }
+        }
+    }
+    (best >= 0.0).then_some(at)
+}
+
+/// `placeInExistingPortal`'s placing with the entity's `teleportDirection`
+/// (`facing`): the spot in the portal, the yaw, and the motion turned by
+/// the portal's direction against the entity's (stopped when the portal
+/// has no direction).
+fn place_in_turning(
+    w: &mut ServerWorld,
+    at: [i32; 3],
+    yaw: f32,
+    facing: i32,
+    motion: [f64; 3],
+) -> ([f64; 3], f32, [f64; 3]) {
+    const OX: [i32; 4] = [0, -1, 0, 1];
+    const OZ: [i32; 4] = [1, 0, -1, 0];
+    const ROT_LEFT: [usize; 4] = [3, 0, 1, 2];
+    const ROT_RIGHT: [usize; 4] = [1, 2, 3, 0];
+    const ROT_OPP: [usize; 4] = [2, 3, 0, 1];
+    let [mut x, y, mut z] = at;
+    let (mut fx, fy, mut fz) = (x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
+    let mut dir: i32 = -1;
+    if w.block(x - 1, y, z) == block::PORTAL {
+        dir = 2;
+    }
+    if w.block(x + 1, y, z) == block::PORTAL {
+        dir = 0;
+    }
+    if w.block(x, y, z - 1) == block::PORTAL {
+        dir = 3;
+    }
+    if w.block(x, y, z + 1) == block::PORTAL {
+        dir = 1;
+    }
+    let k = (facing & 3) as usize;
+    let mut new_yaw = yaw;
+    let mut mo = motion;
+    if dir > -1 {
+        let mut d = dir as usize;
+        let mut l = ROT_LEFT[d];
+        let (mut ox, mut oz, mut lx, mut lz) = (OX[d], OZ[d], OX[l], OZ[l]);
+        let blocked =
+            |w: &mut ServerWorld, a: i32, b: i32| !w.is_air(a, y, b) || !w.is_air(a, y + 1, b);
+        let mut b36 = blocked(w, x + ox + lx, z + oz + lz);
+        let mut b37 = blocked(w, x + ox, z + oz);
+        if b36 && b37 {
+            d = ROT_OPP[d];
+            l = ROT_OPP[l];
+            ox = OX[d];
+            oz = OZ[d];
+            lx = OX[l];
+            lz = OZ[l];
+            x -= lx;
+            fx -= lx as f64;
+            z -= lz;
+            fz -= lz as f64;
+            b36 = blocked(w, x + ox + lx, z + oz + lz);
+            b37 = blocked(w, x + ox, z + oz);
+        }
+        let (mut a, mut b) = (0.5f32, 0.5f32);
+        if !b36 && b37 {
+            a = 1.0;
+        } else if b36 && !b37 {
+            a = 0.0;
+        } else if b36 && b37 {
+            b = 0.0;
+        }
+        fx += (lx as f32 * a + b * ox as f32) as f64;
+        fz += (lz as f32 * a + b * oz as f32) as f64;
+        let (f40, f41, f42, f43) = if d == k {
+            (1.0, 1.0, 0.0, 0.0)
+        } else if d == ROT_OPP[k] {
+            (-1.0, -1.0, 0.0, 0.0)
+        } else if d == ROT_RIGHT[k] {
+            (0.0, 0.0, 1.0, -1.0)
+        } else {
+            (0.0, 0.0, -1.0, 1.0)
+        };
+        mo[0] = motion[0] * f40 + motion[2] * f43;
+        mo[2] = motion[0] * f42 + motion[2] * f41;
+        new_yaw = yaw - (k as f32) * 90.0 + d as f32 * 90.0;
+    } else {
+        mo = [0.0; 3];
+    }
+    ([fx, fy, fz], new_yaw, mo)
+}
+
 /// `Teleporter.placeInPortal` in the End: a 5x5 obsidian platform.
 pub fn end_platform(w: &mut ServerWorld, pos: [f64; 3]) -> [f64; 3] {
     let (x, y, z) = (

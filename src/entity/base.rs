@@ -292,6 +292,40 @@ impl Ent {
         self.first_update = false;
     }
 
+    /// The portal part of `Entity.onEntityUpdate` on the server, for an
+    /// entity that is not a player (`getMaxInPortalTime` 1): the
+    /// dimension to travel to, if it is time. A touched End portal sends it
+    /// at once (`BlockEndPortal.onEntityCollidedWithBlock`).
+    pub fn portal_step(&mut self, dim: i32) -> Option<i32> {
+        let mut to = None;
+        if self.in_portal {
+            if self.riding.is_none() {
+                let n = self.portal_counter;
+                self.portal_counter += 1;
+                if n >= 1 {
+                    self.portal_counter = 1;
+                    self.time_until_portal = self.portal_cooldown;
+                    to = Some(if dim == -1 { 0 } else { -1 });
+                }
+            }
+            self.in_portal = false;
+        } else {
+            if self.portal_counter > 0 {
+                self.portal_counter -= 4;
+            }
+            if self.portal_counter < 0 {
+                self.portal_counter = 0;
+            }
+        }
+        if self.time_until_portal > 0 {
+            self.time_until_portal -= 1;
+        }
+        if std::mem::take(&mut self.in_end_portal) && to.is_none() {
+            to = Some(1);
+        }
+        to
+    }
+
     /// `Entity.setInPortal`
     pub fn set_in_portal(&mut self) {
         if self.time_until_portal > 0 {

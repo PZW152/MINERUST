@@ -480,22 +480,7 @@ impl Minecart {
             // kill() -> setDead
             self.set_dead(out);
         }
-        if !remote {
-            // the portal part of onEntityUpdate
-            if self.e.in_portal {
-                self.e.in_portal = false;
-            } else {
-                if self.e.portal_counter > 0 {
-                    self.e.portal_counter -= 4;
-                }
-                if self.e.portal_counter < 0 {
-                    self.e.portal_counter = 0;
-                }
-            }
-            if self.e.time_until_portal > 0 {
-                self.e.time_until_portal -= 1;
-            }
-        }
+        // (the portal part of onEntityUpdate: Sim::portal_entities)
         if remote {
             if self.turn > 0 {
                 let t = self.turn as f64;
