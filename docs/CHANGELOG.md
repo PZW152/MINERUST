@@ -9,7 +9,8 @@
 
 ## 2026-11-30
 
-- "Customize" for Superflat (GuiCreateFlatWorld, GuiFlatPresets): the layer list with Remove Layer, the eight presets and the shareable preset string (FlatGeneratorInfo.toString, features in Java 8 HashMap order), kept by Re-Create and written to level.dat's generatorOptions
+- Void fog particles: dark grey motes (EntityAuraFX "depthsuspend") drift in the air near bedrock below y 8 in the overworld (WorldClient.doVoidFogParticles; not in flat worlds), and mycelium gives off its "townaura" specks (BlockMycelium.randomDisplayTick)
+- `89767bc` - "Customize" for Superflat (GuiCreateFlatWorld, GuiFlatPresets): the layer list with Remove Layer, the eight presets and the shareable preset string (FlatGeneratorInfo.toString, features in Java 8 HashMap order), kept by Re-Create and written to level.dat's generatorOptions
 - `9529dc1` - Hardcore worlds: difficulty locked to Hard (setDifficultyForAllWorlds), the hardcore hearts, and GuiGameOver's hardcore form ("You cannot respawn in hardcore mode!", only "Delete world"), whose quit GuiYesNo's "Respawn" deletes the world and returns to the title screen. The death screen is now translated, shows the real score (EntityPlayer.getScore) and asks before quitting; the death message goes to the chat as EntityPlayerMP.onDeath sends it instead of being drawn on the screen
 - `871dcc5` - Bonus chest: "Bonus Chest: ON" on the create-world screen (or `--bonus-chest`) puts WorldServer.createBonusChest's chest of sticks, planks, logs, wooden and stone tools, apples and bread by the spawn, with torches around it
 - `036acd6` - Large Biomes and Amplified worlds: biome size 6 in GenLayer.initializeAllBiomeGenerators, and ChunkProviderGenerate's raised root height and variation (1 + h * 2, 1 + v * 4) for land biomes; the Nether and End keep their own generators, and returning to the overworld keeps its type

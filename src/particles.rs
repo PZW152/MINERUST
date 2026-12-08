@@ -414,6 +414,23 @@ impl Particles {
         }
     }
 
+    /// `"townaura"` and `"depthsuspend"`: a dark grey `EntityAuraFX`.
+    pub fn aura(&mut self, pos: [f64; 3], m: [f64; 3]) {
+        let mut p = self.moving(pos, m);
+        let g = self.r.next_float() * 0.1 + 0.2;
+        p.scale *= self.r.next_float() * 0.6 + 0.5;
+        p.base_scale = p.scale;
+        for v in &mut p.motion {
+            *v *= 0.02f32 as f64;
+        }
+        p.max_age = (20.0 / (crate::util::math::math_random() * 0.8 + 0.2)) as i32;
+        p.no_clip = true;
+        p.color = [g, g, g, 1.0];
+        p.kind = Kind::Aura;
+        p.sprite = Sprite::Index(0);
+        self.add(p);
+    }
+
     /// `"happyVillager"`: an `EntityAuraFX` on sprite 82, white.
     pub fn happy_villager(&mut self, pos: [f64; 3], m: [f64; 3]) {
         let mut p = self.moving(pos, m);
@@ -1118,14 +1135,16 @@ impl Particles {
     /// (`WorldClient.doVoidFogParticles`: 1000 random positions within 16).
     /// `WorldClient.doVoidFogParticles`: the blocks' `randomDisplayTick`,
     /// whose particles all go through `World.spawnParticle`.
-    pub fn display_ticks(&mut self, w: &dyn BlockView, eye: [f64; 3]) {
+    pub fn display_ticks(&mut self, w: &dyn BlockView, eye: [f64; 3], void: bool) {
         let was = self.gated;
         self.gated = true;
-        self.display_ticks_inner(w, eye);
+        self.display_ticks_inner(w, eye, void);
         self.gated = was;
     }
 
-    fn display_ticks_inner(&mut self, w: &dyn BlockView, eye: [f64; 3]) {
+    /// `void` is `WorldProvider.getWorldHasVoidParticles` (an overworld
+    /// that is not flat).
+    fn display_ticks_inner(&mut self, w: &dyn BlockView, eye: [f64; 3], void: bool) {
         let (px, py, pz) = (
             math::floor_double(eye[0]),
             math::floor_double(eye[1]),
@@ -1137,6 +1156,15 @@ impl Particles {
             let z = pz + self.r.next_int_n(16) - self.r.next_int_n(16);
             let id = w.peek_block(x, y, z);
             if id == 0 {
+                // the void fog near bedrock
+                if self.r.next_int_n(8) > y && void {
+                    let p = [
+                        x as f64 + self.r.next_float() as f64,
+                        y as f64 + self.r.next_float() as f64,
+                        z as f64 + self.r.next_float() as f64,
+                    ];
+                    self.aura(p, [0.0; 3]);
+                }
                 continue;
             }
             let m = w.peek_meta(x, y, z) as i32;
@@ -1162,6 +1190,17 @@ impl Particles {
                         q.kind = Kind::Smoke;
                         q.max_age = 20;
                         self.add(q);
+                    }
+                }
+                block::MYCELIUM => {
+                    // BlockMycelium.randomDisplayTick
+                    if self.r.next_int_n(10) == 0 {
+                        let p = [
+                            x as f64 + self.r.next_float() as f64,
+                            y as f64 + 1.1f32 as f64,
+                            z as f64 + self.r.next_float() as f64,
+                        ];
+                        self.aura(p, [0.0; 3]);
                     }
                 }
                 block::ENCHANTING_TABLE => {

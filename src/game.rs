@@ -3173,7 +3173,8 @@ impl Game {
         let eye = self.player.pos;
         self.particles.camera = eye;
         self.particles.setting = self.settings().particle_setting;
-        self.particles.display_ticks(&self.world, eye);
+        let void = self.dim == 0 && !crate::world::gen::chunk_provider::flat_world();
+        self.particles.display_ticks(&self.world, eye, void);
         // EntityRenderer.addRainParticles
         let mut rain = self.weather.rain;
         if !crate::render::mesher::rb::fancy() {
