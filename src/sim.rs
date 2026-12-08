@@ -480,6 +480,43 @@ pub struct ArrowView {
     pub pitch: f32,
 }
 
+/// Set by the create-world screen for the next new world.
+pub static BONUS_CHEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `WorldGeneratorBonusChest.generate`
+fn bonus_chest(w: &mut ServerWorld, r: &mut JavaRandom, x: i32, mut y: i32, z: i32) -> bool {
+    while matches!(w.material(x, y, z), Material::Air | Material::Leaves) && y > 1 {
+        y -= 1;
+    }
+    if y < 1 {
+        return false;
+    }
+    y += 1;
+    for _ in 0..4 {
+        let cx = x + r.next_int_n(4) - r.next_int_n(4);
+        let cy = y + r.next_int_n(3) - r.next_int_n(3);
+        let cz = z + r.next_int_n(4) - r.next_int_n(4);
+        if w.is_air(cx, cy, cz) && w.solid_top_surface(cx, cy - 1, cz) {
+            w.set_block(cx, cy, cz, block::CHEST, 0, 2);
+            let mut slots = vec![None; 27];
+            crate::world::loot::fill(r, crate::world::loot::BONUS_CHEST, &mut slots, 10);
+            w.gen_tiles.push(crate::world::server::GenTile::Chest {
+                pos: [cx, cy, cz],
+                slots,
+            });
+            // the west torch checks its own floor; the others check the
+            // west one's (a vanilla slip kept)
+            for (dx, dz, fx) in [(-1, 0, -1), (1, 0, -1), (0, -1, -1), (0, 1, -1)] {
+                if w.is_air(cx + dx, cy, cz + dz) && w.solid_top_surface(cx + fx, cy - 1, cz) {
+                    w.set_block(cx + dx, cy, cz + dz, block::TORCH, 0, 2);
+                }
+            }
+            return true;
+        }
+    }
+    false
+}
+
 pub struct SimConfig {
     pub seed: i64,
     pub view: i32,
@@ -975,6 +1012,11 @@ impl Sim {
             None => {
                 let pos = sim.find_spawn();
                 sim.spawn = pos;
+                // WorldSettings.isBonusChestEnabled, asked for once on the
+                // create-world screen
+                if BONUS_CHEST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    sim.create_bonus_chest();
+                }
                 Start {
                     pos,
                     rot: [0.0, 0.0],
@@ -1102,6 +1144,23 @@ impl Sim {
                 None => self.world.load_chunk(cx, cz),
             }
         }
+    }
+
+    /// `WorldServer.createBonusChest`: ten tries near the spawn point of
+    /// `WorldGeneratorBonusChest` with ten stacks.
+    fn create_bonus_chest(&mut self) {
+        let (sx, sz) = (self.spawn[0].floor() as i32, self.spawn[2].floor() as i32);
+        let w = &mut self.world;
+        let mut r = std::mem::replace(&mut w.rand, JavaRandom::new(0));
+        for _ in 0..10 {
+            let x = sx + r.next_int_n(6) - r.next_int_n(6);
+            let z = sz + r.next_int_n(6) - r.next_int_n(6);
+            let y = w.top_solid_or_liquid(x, z) + 1;
+            if bonus_chest(w, &mut r, x, y, z) {
+                break;
+            }
+        }
+        w.rand = r;
     }
 
     /// `WorldServer.createSpawnPosition` followed by the player placement of
@@ -6211,6 +6270,43 @@ pub fn spawn(mut sim: Sim) -> SimHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WorldServer.createBonusChest: a chest of the bonus loot on solid
+    /// ground near the spawn, with torches beside it.
+    #[test]
+    fn bonus_chest_by_the_spawn() {
+        let cfg = SimConfig {
+            seed: 5,
+            view: 2,
+            save_dir: None,
+            start_time: 0,
+            freeze_time: true,
+            mode: GameMode::Survival,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        sim.create_bonus_chest();
+        let (sx, sy, sz) = (sim.spawn[0] as i32, sim.spawn[1] as i32, sim.spawn[2] as i32);
+        let mut found = None;
+        for x in sx - 10..=sx + 10 {
+            for z in sz - 10..=sz + 10 {
+                for y in (sy - 12).max(1)..sy + 12 {
+                    if sim.world.block(x, y, z) == block::CHEST {
+                        found = Some([x, y, z]);
+                    }
+                }
+            }
+        }
+        let c = found.expect("no bonus chest");
+        assert!(sim.world.solid_top_surface(c[0], c[1] - 1, c[2]));
+        let tile = sim.world.gen_tiles.iter().find_map(|t| match t {
+            crate::world::server::GenTile::Chest { pos, slots } if *pos == c => Some(slots.clone()),
+            _ => None,
+        });
+        let slots = tile.expect("no chest contents");
+        let ids = [280, 5, 17, 275, 271, 274, 270, 260, 297, 162];
+        assert!(slots.iter().flatten().count() > 0);
+        assert!(slots.iter().flatten().all(|s| ids.contains(&s.id)));
+    }
 
     fn run(seed: i64, ticks: usize) -> (u64, usize) {
         let cfg = SimConfig {

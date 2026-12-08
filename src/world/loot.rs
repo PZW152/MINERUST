@@ -72,6 +72,20 @@ pub fn fill(r: &mut JavaRandom, table: &[Loot], slots: &mut [Option<Stack>], cou
     }
 }
 
+/// `WorldServer.bonusChestContent`
+pub const BONUS_CHEST: &[Loot] = &[
+    l(280, 0, 1, 3, 10),
+    l(5, 0, 1, 3, 10),
+    l(17, 0, 1, 3, 10),
+    l(275, 0, 1, 1, 3),
+    l(271, 0, 1, 1, 5),
+    l(274, 0, 1, 1, 3),
+    l(270, 0, 1, 1, 5),
+    l(260, 0, 2, 3, 5),
+    l(297, 0, 2, 3, 3),
+    l(162, 0, 1, 3, 10),
+];
+
 /// `WorldGenDungeons.field_111189_a`
 pub const DUNGEON: &[Loot] = &[
     l(329, 0, 1, 1, 10),

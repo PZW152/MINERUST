@@ -717,6 +717,8 @@ fn parse_args() -> Options {
             }
             "--vanilla-parity" => compat::set_vanilla_parity(true),
             "--no-save" => o.no_save = true,
+            // WorldSettings.enableBonusChest for a new world
+            "--bonus-chest" => sim::BONUS_CHEST.store(true, std::sync::atomic::Ordering::Relaxed),
             "--give" if i + 1 < args.len() => {
                 std::env::set_var("MINERUST_GIVE", &args[i + 1]);
                 i += 1;
@@ -931,6 +933,7 @@ impl App {
         cfg.look = None;
         if let Some(n) = &new {
             let _ = front::new_level_dat(&folder, n);
+            sim::BONUS_CHEST.store(n.bonus_chest, std::sync::atomic::Ordering::Relaxed);
             cfg.seed = n.seed;
             cfg.mode = if n.mode == "creative" {
                 entity::survival::GameMode::Creative
