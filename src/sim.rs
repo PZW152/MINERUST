@@ -11276,7 +11276,18 @@ mod tests {
             }
         }
         assert!(thrown, "snowballs at the zombie");
-        let _ = zid;
+        // EntityAIHurtByTarget: hit by a snowball, the zombie turns on the
+        // snow golem (setRevengeTarget from the thrower)
+        let mut turned = false;
+        for _ in 0..200 {
+            step(&mut sim);
+            let Some(z) = sim.mobs.list.iter().find(|m| m.id == zid) else { break };
+            if z.attack_target == Some(crate::entity::mob::ai::Target::Mob(sid)) {
+                turned = true;
+                break;
+            }
+        }
+        assert!(turned, "the zombie goes for the snow golem");
         // snow under its feet in a cold enough biome, or none in a warm one
         let t = {
             let b = sim.world.biome(s[0], s[2]);
@@ -12479,6 +12490,42 @@ mod tests {
         assert!(!pigs.iter().any(|&p| p < (y - 100) as f64), "the far one despawned");
         let cow = sim.mobs.list.iter().find(|m| m.kind == Kind::Cow && m.pos[1] < (y - 100) as f64);
         assert!(cow.is_some_and(|c| !c.persistent));
+    }
+
+    /// EntityPigZombie.attackEntityFrom: a snowball the player threw makes
+    /// every pigman within 32 of the one hit angry, not those further off.
+    #[test]
+    fn player_snowball_angers_pigmen() {
+        use crate::entity::mob::Kind;
+        let (mut sim, x, y, z) = redstone_sim();
+        arena(&mut sim, x, y, z);
+        crate::gamerules::set("doMobSpawning", "false");
+        sim.play.mode = GameMode::Survival;
+        sim.difficulty = crate::entity::living::Difficulty::Hard;
+        let mut r = JavaRandom::new(5);
+        let at = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 8.5];
+        // near enough that nothing despawns
+        sim.play.player.0 = [at[0] - 3.0, at[1], at[2] - 6.0];
+        let hit = sim.mobs.spawn(Kind::PigZombie, at, 0.0, &mut r);
+        let near = sim.mobs.spawn(Kind::PigZombie, [at[0] + 10.0, at[1], at[2]], 0.0, &mut r);
+        let far = sim.mobs.spawn(Kind::PigZombie, [at[0] + 40.0, at[1], at[2]], 0.0, &mut r);
+        let t = crate::entity::throwable::Throwable::thrown(
+            sim.play.next_item | 0x4000_0000,
+            crate::entity::throwable::Kind::Snowball,
+            crate::entity::arrow::Shooter::Player,
+            [at[0], at[1], at[2] - 2.5],
+            at[1] + 1.2,
+            0.0,
+            0.0,
+        );
+        sim.mobs.throwables.push(t);
+        for _ in 0..10 {
+            sim.step(&[], &mut Vec::new());
+        }
+        let anger = |id: u32| sim.mobs.list.iter().find(|m| m.id == id).map_or(-1, |m| m.anger);
+        assert!(sim.mobs.throwables.is_empty(), "the snowball hit");
+        assert!(anger(hit) > 0 && anger(near) > 0, "{} {}", anger(hit), anger(near));
+        assert_eq!(anger(far), 0);
     }
 
     /// EntityEnderman.shouldAttackPlayer: a pumpkin on the head lets the

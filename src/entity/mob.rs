@@ -3573,12 +3573,43 @@ impl Mobs {
             for imp in impacts {
                 match imp {
                     Impact::Hurt(Target::Mob(id), mut amount) => {
+                        // DamageSource.causeThrownDamage(this, thrower): the
+                        // thrower is the entity behind it
+                        if let (Shooter::Player, Some(at)) = (
+                            t.thrower,
+                            self.list.iter().find(|m| m.id == id && m.kind == Kind::PigZombie).map(|m| m.pos),
+                        ) {
+                            anger_pigmen(&mut self.list, at);
+                        }
                         if let Some(m) = self.list.iter_mut().find(|m| m.id == id) {
                             // EntitySnowball: blazes take 3
                             if t.kind == TK::Snowball && m.kind == Kind::Blaze {
                                 amount = 3.0;
                             }
-                            m.hurt(amount, from, true);
+                            m.hurt_src = match t.thrower {
+                                Shooter::Player => Some(ai::Target::Player),
+                                Shooter::Mob(id) => Some(ai::Target::Mob(id)),
+                                Shooter::None => None,
+                            };
+                            if m.hurt(amount, from, true) {
+                                // EntityLivingBase.attackEntityFrom:
+                                // setRevengeTarget, and recentlyHit for a
+                                // player; EntityMob's entityToAttack
+                                match t.thrower {
+                                    Shooter::Player => {
+                                        m.recently_hit = 100;
+                                        m.set_revenge(Some(ai::Target::Player));
+                                        if ai::uses_old(m.kind) {
+                                            m.attack_target = Some(ai::Target::Player);
+                                        }
+                                        if m.kind.hostile() {
+                                            m.target_player = true;
+                                        }
+                                    }
+                                    Shooter::Mob(id) if id != m.id => m.set_revenge(Some(ai::Target::Mob(id))),
+                                    _ => {}
+                                }
+                            }
                         }
                     }
                     // EntityPlayer.attackEntityFrom returns at once for 0
@@ -4519,18 +4550,8 @@ impl Mobs {
             dmg = 100.0;
         }
         if m.kind == Kind::PigZombie {
-            // EntityPigZombie.attackEntityFrom: every pigman within 32 joins in
             let at = m.pos;
-            for p in self.list.iter_mut() {
-                if p.kind == Kind::PigZombie
-                    && (p.pos[0] - at[0]).abs() <= 32.0
-                    && (p.pos[1] - at[1]).abs() <= 32.0
-                    && (p.pos[2] - at[2]).abs() <= 32.0
-                {
-                    p.anger = 400 + p.rand.next_int_n(400);
-                    p.anger_sound = p.rand.next_int_n(40);
-                }
-            }
+            anger_pigmen(&mut self.list, at);
         }
         let Some(m) = self.list.iter_mut().find(|m| m.id == id) else {
             return false;
@@ -6580,6 +6601,22 @@ fn creeper_fuse(
 
 /// `EntityArrow.onUpdate` for every arrow: what it hits takes
 /// `attackEntityFrom(causeArrowDamage(arrow, shooter), damage)`.
+/// `EntityPigZombie.attackEntityFrom` with a player behind the damage
+/// (a blow, an arrow, a snowball): every pigman within 32 of the one hit
+/// `becomeAngryAt` the player.
+fn anger_pigmen(list: &mut [Mob], at: [f64; 3]) {
+    for p in list.iter_mut() {
+        if p.kind == Kind::PigZombie
+            && (p.pos[0] - at[0]).abs() <= 32.0
+            && (p.pos[1] - at[1]).abs() <= 32.0
+            && (p.pos[2] - at[2]).abs() <= 32.0
+        {
+            p.anger = 400 + p.rand.next_int_n(400);
+            p.anger_sound = p.rand.next_int_n(40);
+        }
+    }
+}
+
 fn tick_arrows(
     arrows: &mut Vec<Arrow>,
     w: &mut ServerWorld,
@@ -6632,6 +6669,12 @@ fn tick_arrows(
                     result = Some(ok);
                 }
                 Target::Mob(id) => {
+                    if let (Shooter::Player, Some(at)) = (
+                        a.shooter,
+                        mobs.iter().find(|m| m.id == id && m.kind == Kind::PigZombie).map(|m| m.pos),
+                    ) {
+                        anger_pigmen(mobs, at);
+                    }
                     if let Some(m) = mobs.iter_mut().find(|m| m.id == id) {
                         enderman = m.kind == Kind::Enderman;
                         if h.burning && !enderman {
@@ -6657,6 +6700,13 @@ fn tick_arrows(
                                     m.recently_hit = 100;
                                     m.set_revenge(Some(ai::Target::Player));
                                     m.looting = player.looting;
+                                    // EntityMob.attackEntityFrom: entityToAttack
+                                    if ai::uses_old(m.kind) {
+                                        m.attack_target = Some(ai::Target::Player);
+                                    }
+                                    if m.kind.hostile() {
+                                        m.target_player = true;
+                                    }
                                 }
                                 Shooter::Mob(id) => m.set_revenge(Some(ai::Target::Mob(id))),
                                 _ => {}
