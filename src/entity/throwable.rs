@@ -388,7 +388,8 @@ impl Throwable {
                 if !effects.is_empty() {
                     let bb = Ent::expand(&self.e.bb, 4.0, 2.0, 4.0);
                     for (t, b) in targets {
-                        if !b.intersects(&bb) {
+                        // only EntityLivingBase
+                        if matches!(t, Target::Other(_)) || !b.intersects(&bb) {
                             continue;
                         }
                         // getDistanceSqToEntity (posY of the target's box)

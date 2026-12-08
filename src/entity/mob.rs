@@ -3288,6 +3288,9 @@ pub struct Mobs {
     /// Entities outside `Mobs` an explosion can reach (items, vehicles,
     /// falling blocks), set by the owner before `tick`.
     pub blast_targets: Vec<crate::world::explosion::Target>,
+    /// Boats, minecarts, paintings and item frames arrows and thrown
+    /// things can hit, set by the owner before `tick`.
+    pub hit_boxes: Vec<(u32, Aabb)>,
     pub next_id: u32,
     pub rand: JavaRandom,
     /// `Collections.shuffle`'s own random (the villagers' trades)
@@ -3307,6 +3310,7 @@ impl Default for Mobs {
             fireballs: Vec::new(),
             queued_explosions: Vec::new(),
             blast_targets: Vec::new(),
+            hit_boxes: Vec::new(),
             next_id: 1,
             difficulty: 2,
             rand: JavaRandom::new(0x6D6F62),
@@ -3370,6 +3374,10 @@ pub struct Outcome {
     pub stick_wear: i32,
     /// `World.setEntityState` (`S19PacketEntityStatus`) for the client.
     pub states: Vec<(u32, u8)>,
+    /// `attackEntityFrom` on a boat, minecart, painting or item frame
+    /// from an arrow or a thrown thing: its id, the damage, and whether
+    /// the player is behind it.
+    pub vehicle_hits: Vec<(u32, f32, bool)>,
     /// What mobs' tasks did to other mobs this tick.
     pub pokes: Vec<(u32, ai::Poke)>,
 }
@@ -3561,6 +3569,7 @@ impl Mobs {
                 targets.push((Target::Mob(m.id), m.bb));
             }
         }
+        targets.extend(self.hit_boxes.iter().map(|(id, bb)| (Target::Other(*id), *bb)));
         let mut list = std::mem::take(&mut self.throwables);
         for t in list.iter_mut() {
             let mut fx = Vec::new();
@@ -3614,6 +3623,9 @@ impl Mobs {
                     }
                     // EntityPlayer.attackEntityFrom returns at once for 0
                     Impact::Hurt(Target::Player, _) => {}
+                    Impact::Hurt(Target::Other(id), amount) => {
+                        out.vehicle_hits.push((id, amount, t.thrower == Shooter::Player));
+                    }
                     Impact::Chickens(p, yaw, n) => {
                         for _ in 0..n {
                             let cid = self.spawn(
@@ -3647,6 +3659,7 @@ impl Mobs {
                                         m.splash(&effects, k, from);
                                     }
                                 }
+                                Target::Other(_) => {}
                             }
                         }
                         self.splashes.push((p, meta));
@@ -4504,7 +4517,9 @@ impl Mobs {
             self.list.push(m);
         }
         self.throwables.append(&mut out.thrown);
-        tick_arrows(&mut self.arrows, w, player, out, &mut self.list);
+        let boxes = std::mem::take(&mut self.hit_boxes);
+        tick_arrows(&mut self.arrows, w, player, out, &mut self.list, &boxes);
+        self.hit_boxes = boxes;
         self.tick_throwables(w, player, out);
     }
 
@@ -6641,6 +6656,7 @@ fn tick_arrows(
     player: &PlayerInfo,
     out: &mut Outcome,
     mobs: &mut [Mob],
+    others: &[(u32, Aabb)],
 ) {
     use super::arrow::{Shooter, Target};
     use super::base::Fx;
@@ -6653,6 +6669,7 @@ fn tick_arrows(
             targets.push((Target::Mob(m.id), m.bb));
         }
     }
+    targets.extend(others.iter().map(|(id, bb)| (Target::Other(*id), *bb)));
     let mut ar = std::mem::take(arrows);
     for a in ar.iter_mut() {
         let mut fx = Vec::new();
@@ -6669,6 +6686,12 @@ fn tick_arrows(
                 _ => false,
             };
             match h.target {
+                // EntityHanging / EntityMinecart / EntityBoat.attackEntityFrom
+                // return true
+                Target::Other(id) => {
+                    out.vehicle_hits.push((id, h.damage as f32, a.shooter == Shooter::Player));
+                    result = Some(true);
+                }
                 Target::Player => {
                     let ok = player.accepts(h.damage as f32, matches!(a.shooter, Shooter::Mob(_)));
                     if h.burning {

@@ -5546,7 +5546,27 @@ impl Sim {
             }
             self.mobs.blast_targets = t;
         }
+        // canBeCollidedWith: boats, minecarts and hanging entities
+        self.mobs.hit_boxes = play
+            .vehicles
+            .iter()
+            .filter(|v| {
+                !v.v.dead()
+                    && matches!(
+                        v.v,
+                        crate::entity::vehicle::Vehicle::Boat(_)
+                            | crate::entity::vehicle::Vehicle::Cart(_)
+                            | crate::entity::vehicle::Vehicle::Hang(_)
+                    )
+            })
+            .map(|v| (v.v.id(), v.v.e().bb))
+            .collect();
         self.mobs.tick(&mut self.world, &info, &mut out);
+        self.mobs.hit_boxes.clear();
+        let creative = play.mode == GameMode::Creative;
+        for (id, amount, by_player) in std::mem::take(&mut out.vehicle_hits) {
+            self.attack_vehicle_by(play, id, amount, 0, by_player.then_some(creative));
+        }
         self.stick_wear += std::mem::take(&mut out.stick_wear);
         self.mobs_pick_up_loot(play);
         self.mobs.blast_targets.clear();
@@ -12650,6 +12670,58 @@ mod tests {
         assert!(!pigs.iter().any(|&p| p < (y - 100) as f64), "the far one despawned");
         let cow = sim.mobs.list.iter().find(|m| m.kind == Kind::Cow && m.pos[1] < (y - 100) as f64);
         assert!(cow.is_some_and(|c| !c.persistent));
+    }
+
+    /// EntitySnowball against things that are not alive: a painting
+    /// breaks and drops, a minecart is knocked about (canBeCollidedWith).
+    #[test]
+    fn snowballs_hit_paintings_and_carts() {
+        use crate::entity::vehicle::Vehicle;
+        let (mut sim, x, y, z) = redstone_sim();
+        arena(&mut sim, x, y, z);
+        crate::gamerules::set("doMobSpawning", "false");
+        sim.play.mode = GameMode::Survival;
+        sim.play.player.0 = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        // a wall to hang the painting on, facing -z
+        for dx in -2..=2 {
+            for dy in 1..=4 {
+                sim.world.set_block(x + dx, y + dy, z + 10, block::STONE, 0, 3);
+            }
+        }
+        assert!(sim.place_hanging(321, [x, y + 2, z + 10], 2), "painting placed");
+        let throw = |sim: &mut Sim, from: [f64; 3], eye: f64| {
+            let id = sim.play.next_item | 0x4000_0000;
+            sim.play.next_item += 1;
+            sim.mobs.throwables.push(crate::entity::throwable::Throwable::thrown(
+                id,
+                crate::entity::throwable::Kind::Snowball,
+                crate::entity::arrow::Shooter::Player,
+                from,
+                eye,
+                0.0,
+                0.0,
+            ));
+        };
+        let paintings = |sim: &Sim| {
+            sim.play.vehicles.iter().filter(|b| matches!(&b.v, Vehicle::Hang(h) if !h.e.dead)).count()
+        };
+        assert_eq!(paintings(&sim), 1);
+        let items = sim.play.items.len();
+        throw(&mut sim, [x as f64 + 0.5, (y + 1) as f64, z as f64 + 6.5], (y + 2) as f64 + 0.5);
+        for _ in 0..10 {
+            sim.step(&[], &mut Vec::new());
+        }
+        assert_eq!(paintings(&sim), 0, "the painting broke");
+        assert!(sim.play.items.len() > items, "and dropped");
+        // a minecart in the way rocks
+        sim.step(&[Command::Chat(format!("/summon MinecartRideable {} {} {}", x as f64 + 3.5, y + 1, z as f64 + 5.5))], &mut Vec::new());
+        throw(&mut sim, [x as f64 + 3.5, (y + 1) as f64, z as f64 + 3.0], (y + 1) as f64 + 0.4);
+        let mut rocked = false;
+        for _ in 0..10 {
+            sim.step(&[], &mut Vec::new());
+            rocked |= sim.play.vehicles.iter().any(|b| matches!(&b.v, Vehicle::Cart(c) if c.rolling_amplitude > 0));
+        }
+        assert!(rocked, "the cart was hit");
     }
 
     /// EntityPigZombie.attackEntityFrom: a snowball the player threw makes

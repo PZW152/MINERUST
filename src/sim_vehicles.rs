@@ -382,6 +382,20 @@ impl Sim {
         knockback: i32,
     ) -> bool {
         let creative = play.mode == GameMode::Creative;
+        self.attack_vehicle_by(play, id, damage, knockback, Some(creative))
+    }
+
+    /// `attackEntityFrom` with the player behind the damage
+    /// (`Some(creative)`), or a mob or nothing (`None`).
+    pub(super) fn attack_vehicle_by(
+        &mut self,
+        play: &mut Play,
+        id: u32,
+        damage: f32,
+        knockback: i32,
+        player: Option<bool>,
+    ) -> bool {
+        let creative = player == Some(true);
         let yaw = play.player.1;
         let Some(i) = play.vehicles.iter().position(|b| b.v.id() == id) else {
             return false;
@@ -395,7 +409,7 @@ impl Sim {
             Vehicle::Orb(_) | Vehicle::Rocket(_) => return false,
             // EntityHanging.hitByEntity: attackEntityFrom(player, 0)
             Vehicle::Hang(_) => {
-                self.break_hanging(play, i, true, creative);
+                self.break_hanging(play, i, player.is_some(), creative);
                 return true;
             }
         }

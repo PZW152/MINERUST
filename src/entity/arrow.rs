@@ -22,6 +22,8 @@ pub enum Shooter {
 pub enum Target {
     Player,
     Mob(u32),
+    /// A boat, minecart, painting or item frame (`canBeCollidedWith`)
+    Other(u32),
 }
 
 /// A hit waiting for `attackEntityFrom`.
