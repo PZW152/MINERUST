@@ -3175,6 +3175,9 @@ impl Game {
         self.particles.setting = self.settings().particle_setting;
         let void = self.dim == 0 && !crate::world::gen::chunk_provider::flat_world();
         self.particles.display_ticks(&self.world, eye, void);
+        for (name, pos, vol, pitch) in std::mem::take(&mut self.particles.sounds) {
+            self.sound(name, Some(pos), vol, pitch);
+        }
         // EntityRenderer.addRainParticles
         let mut rain = self.weather.rain;
         if !crate::render::mesher::rb::fancy() {

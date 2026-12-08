@@ -104,7 +104,7 @@ AI：
 - [ ] 影像設定尚未生效：畫質「流暢」時樹葉的物品圖示與水面平滑著色（`EntityRenderer` 1055 行）、各向異性過濾、
       3D 立體（anaglyph）、進階 OpenGL（遮蔽查詢）、FBO；平滑光照關閉時，`mesher.rs` 裡還沒改走 `rb` 的方塊（門、液體等）不會跟著變
 - [ ] 方塊物品與第三人稱手持物的光澤（手持、掉落物、展示框中的平面物品已完成）；手持箱子與掉落箱子的模型
-- [ ] 粒子系統（`EffectRenderer` 與所有 `EntityFX`）逐類核對
+- [ ] 粒子系統（`EffectRenderer` 與所有 `EntityFX`）逐類核對（方塊的 `randomDisplayTick` 已全部移植：火把、紅石、傳送門、火、液體、樹葉、釀造台、終界門、菌絲、附魔台、終界箱、熔爐與虛空霧）
 - [ ] 與原版截圖比對（`tools/shotcompare.py`）找到、還沒查原因的差異：
   - F3 的 `C:` 行（`f3` 場景）：同一位置原版 649/4624、F 924、E 3051，這裡 515、F 970、E 3139。先對照
     `RenderGlobal.markRenderersForNewPosition` 的渲染區塊格位置（原版不是以相機所在區塊為中心），再看哪些區塊算空的

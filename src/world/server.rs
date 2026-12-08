@@ -2685,6 +2685,7 @@ impl ServerWorld {
         match id {
             block::STONE_SLAB | block::WOODEN_SLAB => m & 8 == 8,
             block::SNOW_LAYER => m & 7 == 7,
+            block::HOPPER => true,
             id if block::is_stairs(id) => m & 4 == 4,
             _ => false,
         }

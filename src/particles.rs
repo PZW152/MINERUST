@@ -73,6 +73,8 @@ enum Kind {
     Spell(i32),
     /// `EntityAuraFX`: no gravity, slowed by 0.99
     Aura,
+    /// `EntitySuspendFX`: still, gone out of water
+    Suspend,
     /// `EntityFishWakeFX`: counts its `particleMaxAge` down
     Wake,
 }
@@ -105,6 +107,9 @@ pub struct Particles {
     r: JavaRandom,
     /// `EntityHugeExplodeFX` emitters: position and remaining ticks.
     huge: Vec<([f64; 3], i32)>,
+    /// `World.playSound` calls of the display ticks: name, position,
+    /// volume, pitch.
+    pub sounds: Vec<(&'static str, [f64; 3], f32, f32)>,
 }
 
 impl Default for Particles {
@@ -117,6 +122,7 @@ impl Default for Particles {
             camera: [0.0; 3],
             r: JavaRandom::new(0x5041525449),
             huge: Vec::new(),
+            sounds: Vec::new(),
         }
     }
 }
@@ -603,6 +609,19 @@ impl Particles {
         self.add(p);
     }
 
+    /// `EntitySuspendFX` (the motes in still water)
+    pub fn suspended(&mut self, pos: [f64; 3]) {
+        let mut p = self.moving([pos[0], pos[1] - 0.125, pos[2]], [0.0; 3]);
+        p.color = [0.4, 0.4, 0.7, 1.0];
+        p.sprite = Sprite::Index(0);
+        p.scale *= self.r.next_float() * 0.6 + 0.2;
+        p.base_scale = p.scale;
+        p.motion = [0.0; 3];
+        p.max_age = (16.0 / (self.rnd() * 0.8 + 0.2)) as i32;
+        p.kind = Kind::Suspend;
+        self.add(p);
+    }
+
     /// `EntityFishWakeFX`
     pub fn wake(&mut self, pos: [f64; 3], m: [f64; 3]) {
         let mut p = self.moving(pos, [0.0; 3]);
@@ -790,6 +809,18 @@ impl Particles {
                     let alive = p.age < p.max_age;
                     p.age += 1;
                     return alive;
+                }
+                if p.kind == Kind::Suspend {
+                    // EntitySuspendFX.onUpdate
+                    move_particle(p, w);
+                    let b = w.peek_block(
+                        math::floor_double(p.pos[0]),
+                        math::floor_double(p.pos[1]),
+                        math::floor_double(p.pos[2]),
+                    );
+                    let alive = p.max_age > 0;
+                    p.max_age -= 1;
+                    return alive && block::material(b) == block::Material::Water;
                 }
                 if p.kind == Kind::Wake {
                     // EntityFishWakeFX.onUpdate
@@ -1183,13 +1214,197 @@ impl Particles {
                     if id == block::TORCH {
                         self.smoke(p, [0.0; 3], false);
                         self.flame(p, [0.0; 3]);
+                    }
+                }
+                block::REDSTONE_TORCH => {
+                    // BlockRedstoneTorch.randomDisplayTick
+                    let cx = (x as f32 + 0.5) as f64 + (self.r.next_float() - 0.5) as f64 * 0.2;
+                    let cy = (y as f32 + 0.7) as f64 + (self.r.next_float() - 0.5) as f64 * 0.2;
+                    let cz = (z as f32 + 0.5) as f64 + (self.r.next_float() - 0.5) as f64 * 0.2;
+                    let (d3, d4) = (0.22f32 as f64, 0.27f32 as f64);
+                    let p = match m {
+                        1 => [cx - d4, cy + d3, cz],
+                        2 => [cx + d4, cy + d3, cz],
+                        3 => [cx, cy + d3, cz - d4],
+                        4 => [cx, cy + d3, cz + d4],
+                        _ => [cx, cy, cz],
+                    };
+                    self.reddust(p, [0.0; 3]);
+                }
+                block::PORTAL => {
+                    // BlockPortal.randomDisplayTick
+                    if self.r.next_int_n(100) == 0 {
+                        let pitch = self.r.next_float() * 0.4 + 0.8;
+                        let c = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+                        self.sounds.push(("portal.portal", c, 0.5, pitch));
+                    }
+                    let along_x = w.peek_block(x - 1, y, z) != block::PORTAL
+                        && w.peek_block(x + 1, y, z) != block::PORTAL;
+                    for _ in 0..4 {
+                        let mut p = [
+                            x as f64 + self.r.next_float() as f64,
+                            y as f64 + self.r.next_float() as f64,
+                            z as f64 + self.r.next_float() as f64,
+                        ];
+                        let d = (self.r.next_int_n(2) * 2 - 1) as f64;
+                        let mut v = [
+                            (self.r.next_float() as f64 - 0.5) * 0.5,
+                            (self.r.next_float() as f64 - 0.5) * 0.5,
+                            (self.r.next_float() as f64 - 0.5) * 0.5,
+                        ];
+                        if along_x {
+                            p[0] = x as f64 + 0.5 + 0.25 * d;
+                            v[0] = (self.r.next_float() * 2.0) as f64 * d;
+                        } else {
+                            p[2] = z as f64 + 0.5 + 0.25 * d;
+                            v[2] = (self.r.next_float() * 2.0) as f64 * d;
+                        }
+                        self.portal(p, v);
+                    }
+                }
+                block::FIRE => {
+                    // BlockFire.randomDisplayTick
+                    if self.r.next_int_n(24) == 0 {
+                        let vol = 1.0 + self.r.next_float();
+                        let pitch = self.r.next_float() * 0.7 + 0.3;
+                        let c = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+                        self.sounds.push(("fire.fire", c, vol, pitch));
+                    }
+                    let catches = |dx: i32, dy: i32, dz: i32| {
+                        crate::world::fire::catches_fire(w.peek_block(x + dx, y + dy, z + dz))
+                    };
+                    let (fx, fy, fz) = (x as f32, y as f32, z as f32);
+                    if !crate::world::solid_top(w, x, y - 1, z) && !catches(0, -1, 0) {
+                        // two puffs at each burning side, a tenth of a block in
+                        for (dx, dy, dz) in [(-1, 0, 0), (1, 0, 0), (0, 0, -1), (0, 0, 1), (0, 1, 0)] {
+                            if !catches(dx, dy, dz) {
+                                continue;
+                            }
+                            let side = [dx, dy, dz];
+                            let base = [fx, fy, fz];
+                            for _ in 0..2 {
+                                let mut q = [0.0f64; 3];
+                                for a in 0..3 {
+                                    let r = self.r.next_float();
+                                    q[a] = match side[a] {
+                                        -1 => base[a] + r * 0.1,
+                                        1 => base[a] + 1.0 - r * 0.1,
+                                        _ => base[a] + r,
+                                    } as f64;
+                                }
+                                self.smoke(q, [0.0; 3], true);
+                            }
+                        }
                     } else {
-                        let mut q = self.base(p);
-                        q.color = [1.0, 0.0, 0.0, 1.0];
-                        q.sprite = Sprite::Index(7);
-                        q.kind = Kind::Smoke;
-                        q.max_age = 20;
-                        self.add(q);
+                        for _ in 0..3 {
+                            let p = [
+                                (fx + self.r.next_float()) as f64,
+                                (fy + self.r.next_float() * 0.5 + 0.5) as f64,
+                                (fz + self.r.next_float()) as f64,
+                            ];
+                            self.smoke(p, [0.0; 3], true);
+                        }
+                    }
+                }
+                block::REDSTONE_WIRE => {
+                    // BlockRedstoneWire.randomDisplayTick
+                    if m > 0 {
+                        let px = (x as f32 + 0.5) as f64 + (self.r.next_float() - 0.5) as f64 * 0.2;
+                        let py = (y as f32 + 0.0625) as f64;
+                        let pz = (z as f32 + 0.5) as f64 + (self.r.next_float() - 0.5) as f64 * 0.2;
+                        let f = m as f32 / 15.0;
+                        let r = f * 0.6 + 0.4;
+                        let g = (f * f * 0.7 - 0.5).max(0.0);
+                        let b = (f * f * 0.6 - 0.7).max(0.0);
+                        self.reddust([px, py, pz], [r, g, b]);
+                    }
+                }
+                block::POWERED_REPEATER => {
+                    // BlockRedstoneRepeater.randomDisplayTick
+                    const TORCH: [f64; 4] = [-0.0625, 0.0625, 0.1875, 0.3125];
+                    let dir = m & 3;
+                    let px = (x as f32 + 0.5) as f64 + (self.r.next_float() - 0.5) as f64 * 0.2;
+                    let py = (y as f32 + 0.4) as f64 + (self.r.next_float() - 0.5) as f64 * 0.2;
+                    let pz = (z as f32 + 0.5) as f64 + (self.r.next_float() - 0.5) as f64 * 0.2;
+                    let (ox, oz) = if self.r.next_int_n(2) == 0 {
+                        match dir {
+                            0 => (0.0, -0.3125),
+                            1 => (0.3125, 0.0),
+                            2 => (0.0, 0.3125),
+                            _ => (-0.3125, 0.0),
+                        }
+                    } else {
+                        let t = TORCH[((m & 12) >> 2) as usize];
+                        match dir {
+                            0 => (0.0, t),
+                            1 => (-t, 0.0),
+                            2 => (0.0, -t),
+                            _ => (t, 0.0),
+                        }
+                    };
+                    self.reddust([px + ox, py, pz + oz], [0.0; 3]);
+                }
+                block::LIT_REDSTONE_ORE => {
+                    // BlockRedstoneOre.addParticles: one at each open face
+                    let d = 0.0625;
+                    let opaque = |dx: i32, dy: i32, dz: i32| {
+                        block::info(w.peek_block(x + dx, y + dy, z + dz)).opaque
+                    };
+                    for i in 0..6 {
+                        let mut px = x as f64 + self.r.next_float() as f64;
+                        let mut py = y as f64 + self.r.next_float() as f64;
+                        let mut pz = z as f64 + self.r.next_float() as f64;
+                        match i {
+                            0 if !opaque(0, 1, 0) => py = (y + 1) as f64 + d,
+                            1 if !opaque(0, -1, 0) => py = y as f64 - d,
+                            2 if !opaque(0, 0, 1) => pz = (z + 1) as f64 + d,
+                            3 if !opaque(0, 0, -1) => pz = z as f64 - d,
+                            4 if !opaque(1, 0, 0) => px = (x + 1) as f64 + d,
+                            5 if !opaque(-1, 0, 0) => px = x as f64 - d,
+                            _ => {}
+                        }
+                        // (the game compares y against 0, not the block's bottom)
+                        if px < x as f64
+                            || px > (x + 1) as f64
+                            || py < 0.0
+                            || py > (y + 1) as f64
+                            || pz < z as f64
+                            || pz > (z + 1) as f64
+                        {
+                            self.reddust([px, py, pz], [0.0; 3]);
+                        }
+                    }
+                }
+                block::BREWING_STAND => {
+                    // BlockBrewingStand.randomDisplayTick
+                    let p = [
+                        (x as f32 + 0.4 + self.r.next_float() * 0.2) as f64,
+                        (y as f32 + 0.7 + self.r.next_float() * 0.3) as f64,
+                        (z as f32 + 0.4 + self.r.next_float() * 0.2) as f64,
+                    ];
+                    self.smoke(p, [0.0; 3], false);
+                }
+                block::END_PORTAL => {
+                    // BlockEndPortal.randomDisplayTick
+                    let p = [
+                        (x as f32 + self.r.next_float()) as f64,
+                        (y as f32 + 0.8) as f64,
+                        (z as f32 + self.r.next_float()) as f64,
+                    ];
+                    self.smoke(p, [0.0; 3], false);
+                }
+                block::LEAVES | block::LEAVES2 => {
+                    // BlockLeaves.randomDisplayTick: rain dripping through
+                    if w.lightning_at(x, y + 1, z)
+                        && !crate::world::solid_top(w, x, y - 1, z)
+                        && self.r.next_int_n(15) == 1
+                    {
+                        let p = [
+                            x as f64 + self.r.next_float() as f64,
+                            y as f64 - 0.05,
+                            z as f64 + self.r.next_float() as f64,
+                        ];
+                        self.drip(p, false);
                     }
                 }
                 block::MYCELIUM => {
@@ -1266,38 +1481,60 @@ impl Particles {
                     self.smoke(p, [0.0; 3], false);
                     self.flame(p, [0.0; 3]);
                 }
-                block::LAVA | block::FLOWING_LAVA => {
-                    // BlockLiquid.randomDisplayTick: lava pops
-                    if w.peek_block(x, y + 1, z) == 0
-                        && !block::info(w.peek_block(x, y + 1, z)).opaque
-                        && self.r.next_int_n(100) == 0
+                block::WATER | block::FLOWING_WATER | block::LAVA | block::FLOWING_LAVA => {
+                    // BlockLiquid.randomDisplayTick
+                    let water = id == block::WATER || id == block::FLOWING_WATER;
+                    if water && self.r.next_int_n(10) == 0 && (m <= 0 || m >= 8) {
+                        let p = [
+                            x as f64 + self.r.next_float() as f64,
+                            y as f64 + self.r.next_float() as f64,
+                            z as f64 + self.r.next_float() as f64,
+                        ];
+                        self.suspended(p);
+                    }
+                    if water && self.r.next_int_n(64) == 0 && m > 0 && m < 8 {
+                        let vol = self.r.next_float() * 0.25 + 0.75;
+                        let pitch = self.r.next_float() + 0.5;
+                        let c = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+                        self.sounds.push(("liquid.water", c, vol, pitch));
+                    }
+                    let above = w.peek_block(x, y + 1, z);
+                    if !water
+                        && block::material(above) == block::Material::Air
+                        && !block::info(above).opaque
+                    {
+                        if self.r.next_int_n(100) == 0 {
+                            let p = [
+                                x as f64 + self.r.next_float() as f64,
+                                y as f64 + 1.0,
+                                z as f64 + self.r.next_float() as f64,
+                            ];
+                            self.lava(p);
+                            let vol = 0.2 + self.r.next_float() * 0.2;
+                            let pitch = 0.9 + self.r.next_float() * 0.15;
+                            self.sounds.push(("liquid.lavapop", p, vol, pitch));
+                        }
+                        if self.r.next_int_n(200) == 0 {
+                            let vol = 0.2 + self.r.next_float() * 0.2;
+                            let pitch = 0.9 + self.r.next_float() * 0.15;
+                            let c = [x as f64, y as f64, z as f64];
+                            self.sounds.push(("liquid.lava", c, vol, pitch));
+                        }
+                    }
+                    // drips through the ceiling under the liquid
+                    if self.r.next_int_n(10) == 0
+                        && crate::world::solid_top(w, x, y - 1, z)
+                        && !block::material(w.peek_block(x, y - 2, z)).blocks_movement()
                     {
                         let p = [
                             x as f64 + self.r.next_float() as f64,
-                            y as f64 + 1.0,
+                            y as f64 - 1.05,
                             z as f64 + self.r.next_float() as f64,
                         ];
-                        self.lava(p);
+                        self.drip(p, !water);
                     }
                 }
                 _ => {}
-            }
-            // drips through the block below a liquid
-            if self.r.next_int_n(10) == 0 && block::info(id).normal_cube() {
-                let below = w.peek_block(x, y - 1, z);
-                let above = w.peek_block(x, y + 1, z);
-                let mat = block::material(above);
-                if !block::info(below).material.blocks_movement()
-                    && !block::material(below).is_liquid()
-                    && mat.is_liquid()
-                {
-                    let p = [
-                        x as f64 + self.r.next_float() as f64,
-                        y as f64 - 0.05,
-                        z as f64 + self.r.next_float() as f64,
-                    ];
-                    self.drip(p, mat == block::Material::Lava);
-                }
             }
         }
     }

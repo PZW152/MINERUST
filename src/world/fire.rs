@@ -21,6 +21,11 @@ fn burn(id: u8) -> (i32, i32) {
     }
 }
 
+/// `BlockFire.canBlockCatchFire`
+pub fn catches_fire(id: u8) -> bool {
+    burn(id).0 > 0
+}
+
 /// `Direction.offsetX` / `offsetZ`
 const DX: [i32; 4] = [0, -1, 0, 1];
 const DZ: [i32; 4] = [1, 0, -1, 0];

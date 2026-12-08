@@ -20,6 +20,22 @@ pub use server::ServerWorld;
 
 /// Read-only block access shared by the server world and the client's
 /// snapshot of it (collision, picking).
+/// `World.doesBlockHaveSolidTopSurface`
+pub fn solid_top(w: &dyn BlockView, x: i32, y: i32, z: i32) -> bool {
+    let id = w.peek_block(x, y, z);
+    if crate::block::info(id).normal_cube() {
+        return true;
+    }
+    let m = w.peek_meta(x, y, z);
+    match id {
+        crate::block::STONE_SLAB | crate::block::WOODEN_SLAB => m & 8 == 8,
+        crate::block::SNOW_LAYER => m & 7 == 7,
+        crate::block::HOPPER => true,
+        id if crate::block::is_stairs(id) => m & 4 == 4,
+        _ => false,
+    }
+}
+
 pub trait BlockView {
     /// Block id, air where nothing is loaded.
     fn peek_block(&self, x: i32, y: i32, z: i32) -> u8;
