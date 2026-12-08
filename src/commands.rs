@@ -221,7 +221,7 @@ const ENTITY_NAMES: [&str; 57] = [
 /// What `/summon` made: a mob (which can ride or be ridden) or another
 /// entity.
 #[derive(Clone, Copy)]
-enum Summoned {
+pub(super) enum Summoned {
     Mob(u32),
     Other,
 }
@@ -1401,12 +1401,19 @@ impl Sim {
             }
         }
         tag.set("id", Nbt::String(a[0].to_string()));
-        let Some(first) = self.summon_one(&tag, p, !has_tag) else {
+        if self.summon_chain(&tag, p, !has_tag).is_none() {
             out.push(ChatMsg::tr("commands.summon.failed", vec![]));
             return Ok(());
-        };
-        // each Riding tag: made at the same place and ridden by the one above
-        let (mut rider, mut t) = (Some(first), tag);
+        }
+        out.push(ChatMsg::tr("commands.summon.success", vec![]));
+        Ok(())
+    }
+
+    /// `summon_one`, then each `Riding` tag: made at the same place and
+    /// ridden by the one above.
+    pub(super) fn summon_chain(&mut self, tag: &Nbt, p: [f64; 3], egg: bool) -> Option<Summoned> {
+        let first = self.summon_one(tag, p, egg)?;
+        let (mut rider, mut t) = (Some(first), tag.clone());
         while rider.is_some() {
             let Some(r) = t.get("Riding").cloned() else { break };
             let below = self.summon_one(&r, p, false);
@@ -1418,8 +1425,7 @@ impl Sim {
             rider = below;
             t = r;
         }
-        out.push(ChatMsg::tr("commands.summon.success", vec![]));
-        Ok(())
+        Some(first)
     }
 
     /// `CommandScoreboard.processCommand`
@@ -2457,6 +2463,51 @@ mod tests {
     }
 
     #[test]
+    fn spawner_uses_spawn_data_and_potentials() {
+        use crate::play::Tile;
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        for _ in 0..20 {
+            sim.step(&[], &mut Vec::new());
+        }
+        let p = sim.play.player.0;
+        let b = [p[0].floor() as i32 + 3, p[1].floor() as i32, p[2].floor() as i32];
+        let c = format!(
+            "/setblock {} {} {} mob_spawner 0 replace {{EntityId:Pig,Delay:1,MinSpawnDelay:30,MaxSpawnDelay:31,SpawnCount:8,MaxNearbyEntities:20,RequiredPlayerRange:16,SpawnRange:2,SpawnData:{{CustomName:Bob}},SpawnPotentials:[{{Type:Cow,Weight:1,Properties:{{CustomName:Moo}}}}]}}",
+            b[0], b[1], b[2]
+        );
+        assert_eq!(run(&mut sim, &c)[0].key, "commands.setblock.success");
+        let mut ev = Vec::new();
+        for _ in 0..4 {
+            sim.step(&[], &mut ev);
+        }
+        // the pigs came out named, without onSpawnWithEgg
+        let bobs = sim.mobs.list.iter().filter(|m| m.custom_name == "Bob").count();
+        assert!(bobs > 0, "no named pig");
+        assert!(sim.mobs.list.iter().filter(|m| m.custom_name == "Bob").all(|m| m.kind == crate::entity::mob::Kind::Pig));
+        // resetTimer picked the only potential: a cow named Moo next
+        let Some(Tile::Spawner { extra, mob, .. }) = sim.play.tiles.get(&b).cloned() else { panic!() };
+        assert_eq!(extra.name(&mob), "Cow");
+        assert!(sim.spawners_sent.iter().any(|s| s.0 == b && s.1 == "Cow"));
+        let t = sim
+            .play
+            .tiles_nbt(b[0] >> 4, b[2] >> 4)
+            .into_iter()
+            .find(|t| t.int("x") == Some(b[0] as i64) && t.int("y") == Some(b[1] as i64) && t.int("z") == Some(b[2] as i64))
+            .unwrap();
+        assert_eq!(t.string("EntityId"), Some("Cow"));
+        assert_eq!(t.get("SpawnData").and_then(|d| d.string("CustomName")), Some("Moo"));
+        assert_eq!(t.list("SpawnPotentials").len(), 1);
+    }
+
+    #[test]
     fn spawner_from_setblock_counts_down() {
         use crate::play::Tile;
         let cfg = SimConfig {
@@ -2475,7 +2526,7 @@ mod tests {
         let b = [p[0].floor() as i32 + 2, p[1].floor() as i32 + 2, p[2].floor() as i32];
         let c = format!("/setblock {} {} {} mob_spawner 0 replace {{EntityId:Skeleton,Delay:9,SpawnRange:2}}", b[0], b[1], b[2]);
         assert_eq!(run(&mut sim, &c)[0].key, "commands.setblock.success");
-        let Some(Tile::Spawner { mob, delay, cfg }) = sim.play.tiles.get(&b).cloned() else {
+        let Some(Tile::Spawner { mob, delay, cfg, .. }) = sim.play.tiles.get(&b).cloned() else {
             panic!("no spawner tile")
         };
         assert_eq!((mob.as_str(), delay, cfg[5], cfg[2]), ("Skeleton", 8, 2, 4));

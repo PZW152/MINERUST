@@ -6773,20 +6773,28 @@ impl Game {
                 entities::leash_rope(&mut dynamic, atlas.named("white"), start, base_y, to, light);
             }
             // RendererLivingEntity.passSpecialRender: a named mob under the
-            // crosshair, not ridden, within 64 blocks
-            if !m.custom_name.is_empty()
+            // crosshair, or one whose name always shows (RenderLiving.
+            // canRenderName), not ridden, within 64 blocks
+            if (m.name_visible
+                || !m.custom_name.is_empty() && self.target_mob.is_some_and(|t| t.0 == m.id))
                 && !m.ridden
                 && !self.hide_gui
-                && self.target_mob.is_some_and(|t| t.0 == m.id)
             {
                 let feet = self.player.pos;
                 let d = [p[0] - feet[0], p[1] - feet[1], p[2] - feet[2]];
                 if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 64.0 * 64.0 {
+                    // getFormattedCommandSenderName: the kind's own name
+                    // when it has none
+                    let text = if m.custom_name.is_empty() {
+                        self.lang.get(&format!("entity.{}.name", m.kind.id())).to_string()
+                    } else {
+                        m.custom_name.clone()
+                    };
                     entities::living_label(
                         &mut labels,
                         &mut translucent,
                         atlas,
-                        &m.custom_name,
+                        &text,
                         [rel[0], rel[1] + (m.bb[4] - m.bb[1]) as f32 + 0.5, rel[2]],
                         self.view_yaw(),
                         self.player.pitch,

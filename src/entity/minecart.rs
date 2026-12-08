@@ -217,6 +217,7 @@ pub struct Minecart {
     pub spawn_mob: String,
     pub spawn_delay: i32,
     pub spawn_cfg: [i32; 6],
+    pub spawn_extra: crate::play::SpawnerExtra,
     pub spawn_rot: f64,
     pub spawn_prev_rot: f64,
 }
@@ -265,6 +266,7 @@ impl Minecart {
             spawn_mob: "Pig".into(),
             spawn_delay: 20,
             spawn_cfg: crate::play::SPAWNER_DEFAULTS,
+            spawn_extra: Default::default(),
             spawn_rot: 0.0,
             spawn_prev_rot: 0.0,
         }

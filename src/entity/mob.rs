@@ -485,6 +485,8 @@ pub struct Mob {
     pub persistent: bool,
     /// `EntityLiving.getCustomNameTag` (data watcher 10); empty is none.
     pub custom_name: String,
+    /// `getAlwaysRenderNameTag` (data watcher 11, `CustomNameVisible`)
+    pub name_visible: bool,
     /// `EntityVillager.buyingList`, `wealth`, `timeUntilReset`,
     /// `needsInitilization`, and `buyingPlayer` being the player.
     pub offers: Option<Vec<crate::merchant::Recipe>>,
@@ -985,6 +987,7 @@ impl Mob {
             kb_resist: 0.0,
             persistent: false,
             custom_name: String::new(),
+            name_visible: false,
             offers: None,
             wither: Default::default(),
             flew_pig: false,
@@ -5188,7 +5191,7 @@ impl Mobs {
             ("Leashed", Nbt::Byte(m.leash.or(m.leash_tag).is_some() as i8)),
             // EntityLiving.writeEntityToNBT
             ("CustomName", Nbt::String(m.custom_name.clone())),
-            ("CustomNameVisible", Nbt::Byte(0)),
+            ("CustomNameVisible", Nbt::Byte(m.name_visible as i8)),
         ];
         match m.leash.or(m.leash_tag) {
             Some(Leash::Knot(b)) => v.push((
@@ -5426,6 +5429,7 @@ impl Mobs {
         if let Some(n) = t.string("CustomName") {
             m.custom_name = n.to_string();
         }
+        m.name_visible = t.int("CustomNameVisible").unwrap_or(0) != 0;
         m.can_pick_up_loot = t.int("CanPickUpLoot").unwrap_or(0) != 0;
         if t.int("IsVillager").unwrap_or(0) != 0 {
             m.zombie_villager = true;

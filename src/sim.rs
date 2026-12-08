@@ -97,6 +97,7 @@ pub fn mob_view(m: &crate::entity::mob::Mob) -> MobView {
         yaw: m.yaw,
         incs: 0,
         custom_name: m.custom_name.clone(),
+        name_visible: m.name_visible,
         ridden: m.ridden_by_player,
         horse_flags: m.horse_flags,
         horse_armor: m.horse_armor,
@@ -562,6 +563,8 @@ pub struct MobView {
     pub incs: i32,
     /// `getCustomNameTag`, and whether the player rides it (no label then).
     pub custom_name: String,
+    /// `getAlwaysRenderNameTagForRender`
+    pub name_visible: bool,
     pub ridden: bool,
     /// `EntityHorse`: data watcher 16 and 22, `getHorseSize`, the client's
     /// head lean, rearing and mouth amounts (previous, current each) and
@@ -2156,7 +2159,7 @@ impl Sim {
             .tiles
             .iter()
             .filter_map(|(p, t)| match t {
-                Tile::Spawner { mob, .. } => Some((*p, mob.clone())),
+                Tile::Spawner { mob, extra, .. } => Some((*p, extra.name(mob).to_string())),
                 _ => None,
             })
             .collect();
@@ -2188,19 +2191,20 @@ impl Sim {
             if self.world.peek_block(p[0], p[1], p[2]) != crate::block::MOB_SPAWNER {
                 continue;
             }
-            let Some(Tile::Spawner { mob, delay, cfg }) = self.play.tiles.get(&p).cloned() else {
+            let Some(Tile::Spawner { mob, delay, cfg, mut extra }) = self.play.tiles.get(&p).cloned() else {
                 continue;
             };
-            let delay = self.update_spawner(p, &mob, delay, cfg, None, events);
-            if let Some(Tile::Spawner { delay: d, .. }) = self.play.tiles.get_mut(&p) {
+            let delay = self.update_spawner(p, &mob, delay, cfg, &mut extra, None, events);
+            if let Some(Tile::Spawner { delay: d, extra: x, .. }) = self.play.tiles.get_mut(&p) {
                 *d = delay;
+                *x = extra;
             }
         }
         // EntityMinecartMobSpawner.onUpdate: the same logic at the cart's
         // block (getSpawnerX = floor(posX) ...), its events sent as the
         // cart's entity status
         for i in 0..self.play.vehicles.len() {
-            let (id, p, mob, delay, cfg) = match &self.play.vehicles[i].v {
+            let (id, p, mob, delay, cfg, mut extra) = match &self.play.vehicles[i].v {
                 crate::entity::vehicle::Vehicle::Cart(c)
                     if c.kind == crate::entity::minecart::CartKind::Spawner && !c.e.dead =>
                 {
@@ -2211,15 +2215,17 @@ impl Sim {
                         c.spawn_mob.clone(),
                         c.spawn_delay,
                         c.spawn_cfg,
+                        c.spawn_extra.clone(),
                     )
                 }
                 _ => continue,
             };
-            let delay = self.update_spawner(p, &mob, delay, cfg, Some(id), events);
+            let delay = self.update_spawner(p, &mob, delay, cfg, &mut extra, Some(id), events);
             if let Some(crate::entity::vehicle::Vehicle::Cart(c)) =
                 self.play.vehicles.get_mut(i).map(|t| &mut t.v)
             {
                 c.spawn_delay = delay;
+                c.spawn_extra = extra;
             }
         }
     }
@@ -2233,6 +2239,7 @@ impl Sim {
         mob: &str,
         delay: i32,
         cfg: [i32; 6],
+        extra: &mut crate::play::SpawnerExtra,
         cart: Option<u32>,
         events: &mut Vec<Event>,
     ) -> i32 {
@@ -2256,10 +2263,16 @@ impl Sim {
             }
             let mut rnd = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
             let mut delay = delay;
-            let reset = |rnd: &mut JavaRandom| if max <= min { min } else { min + rnd.next_int_n(max - min) };
-            if delay == -1 {
-                delay = reset(&mut rnd);
+            // resetTimer: a new delay, the next of the potentials, and
+            // broadcastEvent(1)
+            let reset = |rnd: &mut JavaRandom, extra: &mut crate::play::SpawnerExtra, events: &mut Vec<Event>| {
+                let d = if max <= min { min } else { min + rnd.next_int_n(max - min) };
+                extra.pick(rnd);
                 reset_event(events);
+                d
+            };
+            if delay == -1 {
+                delay = reset(&mut rnd, extra, events);
             }
             if delay > 0 {
                 delay -= 1;
@@ -2267,7 +2280,8 @@ impl Sim {
                 let mut spawned = false;
                 let mut stop = false;
                 // EntityList.createEntityByName: only mobs here
-                if let Some(kind) = Kind::from_id(mob) {
+                let name = extra.name(mob).to_string();
+                if let Some(kind) = Kind::from_id(&name) {
                     for _ in 0..count {
                         // getEntitiesWithinAABB(class, box.expand(range * 2, 4, range * 2))
                         let e = (spread * 2) as f64;
@@ -2295,8 +2309,7 @@ impl Sim {
                             })
                             .count() as i32;
                         if n >= max_near {
-                            delay = reset(&mut rnd);
-                            reset_event(events);
+                            delay = reset(&mut rnd, extra, events);
                             stop = true;
                             break;
                         }
@@ -2305,7 +2318,34 @@ impl Sim {
                         let z = p[2] as f64 + (rnd.next_double() - rnd.next_double()) * spread as f64;
                         let yaw = rnd.next_float() * 360.0;
                         let mut m = self.mobs.make(kind, [x, y, z], yaw);
-                        if crate::entity::mob::can_spawn_here(&mut self.world, &mut m, &mut rnd) {
+                        if !crate::entity::mob::can_spawn_here(&mut self.world, &mut m, &mut rnd) {
+                            continue;
+                        }
+                        if let Some((ty, data)) = &extra.data {
+                            // spawnEntity with a randomEntity: the mob's own
+                            // tag with the data laid over it, its Riding
+                            // chain, and no onSpawnWithEgg
+                            let mut tag = crate::world::anvil::compound(vec![
+                                ("id", crate::world::anvil::Nbt::String(ty.clone())),
+                                (
+                                    "Rotation",
+                                    crate::world::anvil::Nbt::List(
+                                        5,
+                                        vec![crate::world::anvil::Nbt::Float(yaw), crate::world::anvil::Nbt::Float(0.0)],
+                                    ),
+                                ),
+                            ]);
+                            if let crate::world::anvil::Nbt::Compound(v) = data {
+                                for (k, val) in v {
+                                    tag.set(k, val.clone());
+                                }
+                            }
+                            self.world.rand = rnd;
+                            self.summon_chain(&tag, [x, y, z], false);
+                            rnd = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
+                            events.push(Event::SpawnerEvent(p, 0, 0));
+                            spawned = true;
+                        } else {
                             // spawnEntity: onSpawnWithEgg(null), then the world
                             let cx = crate::entity::mob::SpawnCtx::of(&mut self.world, m.pos);
                             m.on_spawn_group(&mut rnd, &cx, &mut None);
@@ -2318,8 +2358,7 @@ impl Sim {
                     }
                 }
                 if spawned && !stop {
-                    delay = reset(&mut rnd);
-                    reset_event(events);
+                    delay = reset(&mut rnd, extra, events);
                 }
             }
             self.world.rand = rnd;

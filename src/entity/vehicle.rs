@@ -339,7 +339,7 @@ impl Tracked {
                     }
                     CartKind::Tnt => v.push(("TNTFuse", Nbt::Int(c.fuse))),
                     CartKind::Spawner => {
-                        v.extend(crate::play::spawner_nbt(&c.spawn_mob, c.spawn_delay, &c.spawn_cfg))
+                        v.extend(crate::play::spawner_nbt(&c.spawn_mob, c.spawn_delay, &c.spawn_cfg, &c.spawn_extra))
                     }
                     // CommandBlockLogic.writeDataToNBT
                     CartKind::Command => {
@@ -431,7 +431,7 @@ impl Tracked {
                     }
                 }
                 CartKind::Spawner => {
-                    (c.spawn_mob, c.spawn_delay, c.spawn_cfg) = crate::play::spawner_from_nbt(t);
+                    (c.spawn_mob, c.spawn_delay, c.spawn_cfg, c.spawn_extra) = crate::play::spawner_from_nbt(t);
                 }
                 CartKind::Command => {
                     c.command = t.string("Command").unwrap_or_default().to_string();

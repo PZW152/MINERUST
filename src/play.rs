@@ -52,6 +52,8 @@ pub enum Tile {
         /// `minSpawnDelay`, `maxSpawnDelay`, `spawnCount`,
         /// `maxNearbyEntities`, `activatingRangeFromPlayer`, `spawnRange`
         cfg: [i32; 6],
+        /// `SpawnPotentials` and `SpawnData`
+        extra: SpawnerExtra,
     },
     /// `TileEntitySign.signText`; `editable` until the placer's update.
     Sign { text: [String; 4], editable: bool },
@@ -93,8 +95,72 @@ pub enum Tile {
 /// most 6 near, a player within 16, 4 blocks around.
 pub const SPAWNER_DEFAULTS: [i32; 6] = [200, 800, 4, 6, 16, 4];
 
+/// `MobSpawnerBaseLogic`'s `potentialEntitySpawns` and `randomEntity`
+/// (`WeightedRandomMinecart`s: a type, its data and a weight).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct SpawnerExtra {
+    /// `SpawnPotentials`: `Type`, `Properties`, `Weight`
+    pub potentials: Vec<(String, crate::world::anvil::Nbt, i32)>,
+    /// The one picked (`SpawnData` and the type it goes with)
+    pub data: Option<(String, crate::world::anvil::Nbt)>,
+}
+
+impl SpawnerExtra {
+    /// `getEntityNameToSpawn`
+    pub fn name<'a>(&'a self, mob: &'a str) -> &'a str {
+        self.data.as_ref().map_or(mob, |d| d.0.as_str())
+    }
+
+    /// `resetTimer`'s `WeightedRandom.getRandomItem` from the potentials.
+    pub fn pick(&mut self, r: &mut crate::java::JavaRandom) {
+        let total: i32 = self.potentials.iter().map(|p| p.2).sum();
+        if self.potentials.is_empty() || total <= 0 {
+            return;
+        }
+        let mut n = r.next_int_n(total);
+        for (ty, props, w) in &self.potentials {
+            n -= w;
+            if n < 0 {
+                self.data = Some((ty.clone(), props.clone()));
+                return;
+            }
+        }
+    }
+}
+
+/// `WeightedRandomMinecart`: a `Minecart` type becomes the cart its
+/// `Type` names.
+fn minecart_type(ty: &str, props: &crate::world::anvil::Nbt) -> String {
+    if ty != "Minecart" {
+        return ty.to_string();
+    }
+    match props.int("Type").unwrap_or(0) {
+        1 => "MinecartChest",
+        2 => "MinecartFurnace",
+        0 => "MinecartRideable",
+        _ => "Minecart",
+    }
+    .to_string()
+}
+
 /// `MobSpawnerBaseLogic.readFromNBT`: the mob, delay and settings.
-pub fn spawner_from_nbt(t: &crate::world::anvil::Nbt) -> (String, i32, [i32; 6]) {
+pub fn spawner_from_nbt(t: &crate::world::anvil::Nbt) -> (String, i32, [i32; 6], SpawnerExtra) {
+    use crate::world::anvil::Nbt;
+    let mut extra = SpawnerExtra::default();
+    let compound = |n: Option<&Nbt>| match n {
+        Some(c @ Nbt::Compound(_)) => c.clone(),
+        _ => Nbt::Compound(Vec::new()),
+    };
+    if let Some(Nbt::List(_, v)) = t.get("SpawnPotentials") {
+        for e in v {
+            let props = compound(e.get("Properties"));
+            let ty = minecart_type(e.string("Type").unwrap_or(""), &props);
+            extra.potentials.push((ty, props, e.int("Weight").unwrap_or(0) as i32));
+        }
+    }
+    if let Some(d @ Nbt::Compound(_)) = t.get("SpawnData") {
+        extra.data = Some((minecart_type(t.string("EntityId").unwrap_or(""), d), d.clone()));
+    }
     let mut cfg = crate::play::SPAWNER_DEFAULTS;
     let short = |k: &str| t.int(k).map(|v| v as i16 as i32);
     // each group is read when its first key is there; getShort gives 0
@@ -117,14 +183,26 @@ pub fn spawner_from_nbt(t: &crate::world::anvil::Nbt) -> (String, i32, [i32; 6])
     if mob == "Minecart" {
         mob = "MinecartRideable".into();
     }
-    (mob, short("Delay").unwrap_or(0), cfg)
+    (mob, short("Delay").unwrap_or(0), cfg, extra)
 }
 
 /// `MobSpawnerBaseLogic.writeToNBT`
-pub fn spawner_nbt(mob: &str, delay: i32, cfg: &[i32; 6]) -> Vec<(&'static str, crate::world::anvil::Nbt)> {
+pub fn spawner_nbt(
+    mob: &str,
+    delay: i32,
+    cfg: &[i32; 6],
+    extra: &SpawnerExtra,
+) -> Vec<(&'static str, crate::world::anvil::Nbt)> {
     use crate::world::anvil::Nbt;
-    vec![
-        ("EntityId", Nbt::String(mob.to_string())),
+    let entry = |ty: &str, props: &Nbt, w: i32| {
+        crate::world::anvil::compound(vec![
+            ("Properties", props.clone()),
+            ("Type", Nbt::String(ty.to_string())),
+            ("Weight", Nbt::Int(w)),
+        ])
+    };
+    let mut v = vec![
+        ("EntityId", Nbt::String(extra.name(mob).to_string())),
         ("Delay", Nbt::Short(delay as i16)),
         ("MinSpawnDelay", Nbt::Short(cfg[0] as i16)),
         ("MaxSpawnDelay", Nbt::Short(cfg[1] as i16)),
@@ -132,7 +210,17 @@ pub fn spawner_nbt(mob: &str, delay: i32, cfg: &[i32; 6]) -> Vec<(&'static str, 
         ("MaxNearbyEntities", Nbt::Short(cfg[3] as i16)),
         ("RequiredPlayerRange", Nbt::Short(cfg[4] as i16)),
         ("SpawnRange", Nbt::Short(cfg[5] as i16)),
-    ]
+    ];
+    if let Some((_, d)) = &extra.data {
+        v.push(("SpawnData", d.clone()));
+    }
+    if !extra.potentials.is_empty() {
+        let l = extra.potentials.iter().map(|(t, p, w)| entry(t, p, *w)).collect();
+        v.push(("SpawnPotentials", Nbt::List(10, l)));
+    } else if let Some((t, d)) = &extra.data {
+        v.push(("SpawnPotentials", Nbt::List(10, vec![entry(t, d, 1)])));
+    }
+    v
 }
 
 impl Tile {
@@ -141,6 +229,7 @@ impl Tile {
             mob,
             delay: 20,
             cfg: SPAWNER_DEFAULTS,
+            extra: Default::default(),
         }
     }
 
@@ -3275,7 +3364,7 @@ impl Play {
                         ],
                     ),
                     // MobSpawnerBaseLogic.writeToNBT
-                    Tile::Spawner { mob, delay, cfg } => ("MobSpawner", spawner_nbt(mob, *delay, cfg)),
+                    Tile::Spawner { mob, delay, cfg, extra } => ("MobSpawner", spawner_nbt(mob, *delay, cfg, extra)),
                     // CommandBlockLogic.writeDataToNBT
                     Tile::CommandBlock {
                         command,
@@ -3421,8 +3510,8 @@ impl Play {
             }
             // MobSpawnerBaseLogic.readFromNBT
             "MobSpawner" => {
-                let (mob, delay, cfg) = spawner_from_nbt(t);
-                Tile::Spawner { mob, delay, cfg }
+                let (mob, delay, cfg, extra) = spawner_from_nbt(t);
+                Tile::Spawner { mob, delay, cfg, extra }
             }
             // TileEntitySign.readFromNBT: at most 15 characters a line
             "Sign" => {
