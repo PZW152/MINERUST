@@ -70,6 +70,28 @@ pub enum Tile {
         /// `ingredientID`
         ingredient: u16,
     },
+    /// `TileEntityCommandBlock`'s `CommandBlockLogic`: the command, the
+    /// last run's success count (the comparator output), the sender name,
+    /// the last output as chat JSON and `TrackOutput`.
+    CommandBlock {
+        command: String,
+        success: i32,
+        name: String,
+        last_output: Option<String>,
+        track: bool,
+    },
+}
+
+impl Tile {
+    pub fn command_block() -> Tile {
+        Tile::CommandBlock {
+            command: String::new(),
+            success: 0,
+            name: "@".into(),
+            last_output: None,
+            track: true,
+        }
+    }
 }
 
 /// `Item.isPotionIngredient` (`getPotionEffect` is set), with nether wart.
@@ -263,6 +285,9 @@ pub struct Play {
     pub ate: Vec<(i32, f32)>,
     pub inv: Inventory,
     pub open: Open,
+    /// A command block the player right-clicked (its screen opens on
+    /// the client).
+    pub open_command_block: Option<Pos>,
     pub mode: GameMode,
     pub items: Vec<ItemEntity>,
     /// `EntityFallingBlock`s
@@ -576,6 +601,7 @@ impl Play {
             ate: Vec::new(),
             inv: Inventory::default(),
             open: Open::None,
+            open_command_block: None,
             mode,
             items: Vec::new(),
             falling: Vec::new(),
@@ -981,6 +1007,7 @@ impl Play {
                 | Tile::Sign { .. }
                 | Tile::Comparator { .. }
                 | Tile::Daylight
+                | Tile::CommandBlock { .. }
                 | Tile::Jukebox { .. } => Vec::new(),
             };
             for s in slots.into_iter().flatten() {
@@ -1466,6 +1493,13 @@ impl Play {
                 }
                 block::BEACON => {
                     self.tiles.entry(target).or_insert_with(Tile::beacon);
+                    return true;
+                }
+                // BlockCommandBlock.onBlockActivated: displayGUIEditSign
+                // (GuiCommandBlock on the client)
+                block::COMMAND_BLOCK => {
+                    self.tiles.entry(target).or_insert_with(Tile::command_block);
+                    self.open_command_block = Some(target);
                     return true;
                 }
                 block::END_PORTAL_FRAME if self.inv.held().map(|s| s.id) == Some(381) => {
@@ -3188,6 +3222,28 @@ impl Play {
                             ("Delay", Nbt::Short(20)),
                         ],
                     ),
+                    // CommandBlockLogic.writeDataToNBT
+                    Tile::CommandBlock {
+                        command,
+                        success,
+                        name,
+                        last_output,
+                        track,
+                    } => (
+                        "Control",
+                        {
+                            let mut v = vec![
+                                ("Command", Nbt::String(command.clone())),
+                                ("SuccessCount", Nbt::Int(*success)),
+                                ("CustomName", Nbt::String(name.clone())),
+                            ];
+                            if let Some(o) = last_output {
+                                v.push(("LastOutput", Nbt::String(o.clone())));
+                            }
+                            v.push(("TrackOutput", Nbt::Byte(*track as i8)));
+                            v
+                        },
+                    ),
                     Tile::Sign { text, .. } => (
                         "Sign",
                         vec![
@@ -3246,6 +3302,14 @@ impl Play {
                 }
             }
             "DLDetector" => Tile::Daylight,
+            // CommandBlockLogic.readDataFromNBT
+            "Control" => Tile::CommandBlock {
+                command: t.string("Command").unwrap_or_default().to_string(),
+                success: t.int("SuccessCount").unwrap_or(0) as i32,
+                name: t.string("CustomName").unwrap_or("@").to_string(),
+                last_output: t.string("LastOutput").map(|s| s.to_string()),
+                track: t.int("TrackOutput").map_or(true, |b| b != 0),
+            },
             "FlowerPot" => Tile::FlowerPot {
                 item: t.int("Item").unwrap_or(0) as i32,
                 data: t.int("Data").unwrap_or(0) as i32,
@@ -3550,6 +3614,23 @@ impl Play {
                 }
                 Tile::Comparator { output } => format!("K,{},{},{},{}", p[0], p[1], p[2], output),
                 Tile::Daylight => format!("L,{},{},{}", p[0], p[1], p[2]),
+                Tile::CommandBlock {
+                    command,
+                    success,
+                    name,
+                    last_output,
+                    track,
+                } => format!(
+                    "Q,{},{},{},{},{},{}\u{1f}{}\u{1f}{}",
+                    p[0],
+                    p[1],
+                    p[2],
+                    success,
+                    *track as i32,
+                    name.replace(['\u{1f}', '\n'], " "),
+                    command.replace(['\u{1f}', '\n'], " "),
+                    last_output.as_deref().unwrap_or("").replace(['\u{1f}', '\n'], " ")
+                ),
                 Tile::Skull { kind, rot } => format!("U,{},{},{},{},{}", p[0], p[1], p[2], kind, rot),
                 Tile::FlowerPot { item, data } => format!("F,{},{},{},{},{}", p[0], p[1], p[2], item, data),
                 Tile::Beacon {
@@ -3704,6 +3785,23 @@ impl Play {
                     Tile::Skull {
                         kind: f.get(4)?.parse().ok()?,
                         rot: f.get(5)?.trim().parse().ok()?,
+                    },
+                );
+            }
+            "Q" => {
+                let f: Vec<&str> = line.splitn(7, ',').collect();
+                let mut rest = f.get(6)?.trim_end_matches(['\r', '\n']).split('\u{1f}');
+                let name = rest.next()?.to_string();
+                let command = rest.next().unwrap_or("").to_string();
+                let out = rest.next().unwrap_or("");
+                self.tiles.insert(
+                    pos(f[1], f[2], f[3])?,
+                    Tile::CommandBlock {
+                        command,
+                        success: f.get(4)?.parse().ok()?,
+                        name,
+                        last_output: (!out.is_empty()).then(|| out.to_string()),
+                        track: f.get(5)? != &"0",
                     },
                 );
             }

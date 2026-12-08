@@ -32,6 +32,8 @@ pub enum Effect {
     /// `playAuxSFX(1005, x, y, z, item)`: a jukebox starts the record with
     /// this item id, or stops (0).
     Record([i32; 3], i32),
+    /// `BlockCommandBlock.updateTick`: `CommandBlockLogic.trigger`
+    CommandBlock([i32; 3]),
 }
 
 /// An axis-aligned box in world space.
@@ -752,6 +754,18 @@ impl ServerWorld {
             }
             // BlockHopper.onNeighborBlockChange: updateBlockData
             HOPPER => self.hopper_power(x, y, z),
+            // BlockCommandBlock.onNeighborBlockChange: bit 1 is "triggered"
+            COMMAND_BLOCK => {
+                let p = self.indirectly_powered(x, y, z);
+                let m = self.meta(x, y, z);
+                let triggered = m & 1 != 0;
+                if p && !triggered {
+                    self.set_meta(x, y, z, m | 1, 4);
+                    self.schedule_update(x, y, z, id, 1);
+                } else if !p && triggered {
+                    self.set_meta(x, y, z, m & !1, 4);
+                }
+            }
             DISPENSER | DROPPER => {
                 let p = self.indirectly_powered(x, y, z) || self.indirectly_powered(x, y + 1, z);
                 let m = self.meta(x, y, z);
@@ -892,6 +906,9 @@ impl ServerWorld {
                 if !self.indirectly_powered(x, y, z) {
                     self.set_block(x, y, z, REDSTONE_LAMP, 0, 2);
                 }
+            }
+            COMMAND_BLOCK => {
+                self.redstone_effects.push(Effect::CommandBlock([x, y, z]));
             }
             DISPENSER | DROPPER => {
                 let m = self.meta(x, y, z);

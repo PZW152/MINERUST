@@ -631,6 +631,12 @@ impl Play {
                 _ => None,
             })
             .collect();
+        // BlockCommandBlock.getComparatorInputOverride: the success count
+        for (p, t) in &self.tiles {
+            if let Tile::CommandBlock { success, .. } = t {
+                w.container_signal.insert(*p, *success);
+            }
+        }
         for (p, r) in juke {
             let v = r.map_or(0, |s| s.id as i32 + 1 - 2256);
             w.container_signal.insert(p, v);

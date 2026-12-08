@@ -96,6 +96,8 @@ pub enum Command {
     EnchantItem(usize),
     /// `C17PacketCustomPayload` `MC|ItemName` (the anvil's text field)
     RenameItem(String),
+    /// `MC|AdvCdm`: a command block's new command
+    SetCommandBlock([i32; 3], String),
     /// `MC|TrSel`: the offer chosen in the merchant window
     MerchantSelect(usize),
     /// `MC|Beacon`: the chosen primary and secondary powers.
@@ -193,6 +195,9 @@ pub enum Event {
     Statistics(Vec<(String, i32)>),
     /// `S36PacketSignEditorOpen`
     OpenSign([i32; 3]),
+    /// `GuiCommandBlock` for a command block: its command and last output
+    /// (chat JSON).
+    OpenCommandBlock([i32; 3], String, Option<String>),
     /// `S33PacketUpdateSign`
     SignText([i32; 3], [String; 4]),
     /// `S02PacketChat`
@@ -681,6 +686,11 @@ pub struct Sim {
     /// `EntityPlayerMP.combinedHealth` (-1e8 at first) and the sidebar
     /// last sent to the client.
     combined_health: f32,
+    /// Command blocks whose scheduled tick came, run once `play` is back.
+    command_blocks_due: Vec<[i32; 3]>,
+    /// The command block running a command (`ICommandSender`): its
+    /// position and name.
+    pub(crate) cmd_sender: Option<([i32; 3], String)>,
     sidebar_sent: Option<Option<crate::scoreboard::Sidebar>>,
     list_sent: Option<Option<(String, i32)>>,
     /// `ServerConfigurationManager.initializeConnectionToPlayer` sends the
@@ -934,6 +944,8 @@ impl Sim {
                 .map(crate::scoreboard::Scoreboard::load)
                 .unwrap_or_default(),
             combined_health: -1.0e8,
+            command_blocks_due: Vec::new(),
+            cmd_sender: None,
             sidebar_sent: None,
             list_sent: None,
             send_achievements: true,
@@ -1586,6 +1598,20 @@ impl Sim {
                         p.xp_total = 0;
                     }
                     self.play.xp_level = p.xp_level;
+                }
+            }
+            Command::SetCommandBlock(p, ref cmd) => {
+                // NetHandlerPlayServer: only a creative operator may
+                if self.play.mode != GameMode::Creative {
+                    self.chat_out.push(crate::chat::ChatMsg::tr("advMode.notAllowed", vec![]));
+                } else if let Some(crate::play::Tile::CommandBlock { command, .. }) =
+                    self.play.tiles.get_mut(&p)
+                {
+                    *command = cmd.clone();
+                    self.chat_out.push(crate::chat::ChatMsg::tr(
+                        "advMode.setCommand.success",
+                        vec![cmd.clone()],
+                    ));
                 }
             }
             Command::RenameItem(ref n) => {
@@ -2732,6 +2758,14 @@ impl Sim {
             events.push(Event::Moving(moving));
         }
         self.play = play;
+        self.run_command_blocks();
+        if let Some(p) = self.play.open_command_block.take() {
+            if let Some(crate::play::Tile::CommandBlock { command, last_output, .. }) =
+                self.play.tiles.get(&p)
+            {
+                events.push(Event::OpenCommandBlock(p, command.clone(), last_output.clone()));
+            }
+        }
         self.tick_maps(events);
         crate::map::publish_scales(&self.maps.list);
         self.tick_lightning(events);
@@ -5079,6 +5113,7 @@ impl Sim {
                     Effect::Dispense(p, facing) => {
                         self.dispense_block(play, p, facing, &mut rnd, &mut sounds);
                     }
+                    Effect::CommandBlock(p) => self.command_blocks_due.push(p),
                 }
             }
             self.world.rand = rnd;

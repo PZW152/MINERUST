@@ -6,6 +6,7 @@ mod assets;
 mod audio;
 mod block;
 mod book;
+mod gui_command_block;
 mod chat;
 mod chat_json;
 mod compat;

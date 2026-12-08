@@ -244,6 +244,8 @@ pub enum Screen {
     Sign,
     /// `GuiScreenBook`
     Book,
+    /// `GuiCommandBlock`
+    CommandBlock,
 }
 
 /// What the window wants after an input event.
@@ -372,6 +374,7 @@ pub struct Game {
     skulls: HashMap<[i32; 3], (i32, i32)>,
     /// `GuiEditSign`: the sign, its lines, the line edited, `updateCounter`.
     sign_edit: Option<([i32; 3], [String; 4], usize, i32)>,
+    cmd_block_gui: Option<crate::gui_command_block::GuiCommandBlock>,
     /// `TileEntityChest.prevLidAngle` / `lidAngle` of the chests that move.
     chest_lids: HashMap<[i32; 3], [f32; 2]>,
     /// `GuiNewChat` and the open `GuiChat`.
@@ -796,6 +799,7 @@ impl Game {
                     .map_or(0, |d| d.as_nanos() as i64),
             ),
             sign_edit: None,
+            cmd_block_gui: None,
             third_person: 0,
             loading: 0,
             p_body: [0.0; 2],
@@ -1922,6 +1926,27 @@ impl Game {
                 Event::Skull(p, k, r) => {
                     self.skulls.insert(p, (k, r));
                 }
+                Event::OpenCommandBlock(p, cmd, out) => {
+                    // EntityPlayerSP.displayGUIEditSign: GuiCommandBlock
+                    let (w, h) = self.gui_size();
+                    let atlas = self.atlas.clone();
+                    let ui = crate::gui::Ui::new(&atlas, w, h);
+                    let out = out.map(|j| {
+                        let t = crate::chat_json::parse(&j)
+                            .and_then(|v| crate::chat_json::formatted(&v, &self.lang))
+                            .unwrap_or(j);
+                        strip_codes(&t)
+                    });
+                    self.cmd_block_gui =
+                        Some(crate::gui_command_block::GuiCommandBlock::new(&ui, p, &cmd, out.as_deref()));
+                    self.screen = Screen::CommandBlock;
+                    self.input = Input::default();
+                    if std::env::var_os("MINERUST_CMDBLOCK_DONE").is_some() {
+                        let _ = self.cmd_block_action(crate::gui_command_block::CommandBlockAction::Done(
+                            std::env::var("MINERUST_CMDBLOCK_DONE").unwrap_or_default(),
+                        ));
+                    }
+                }
                 Event::OpenSign(p) => {
                     // NetHandlerPlayClient.handleSignEditorOpen: GuiEditSign
                     let mut lines: [String; 4] = Default::default();
@@ -2629,6 +2654,9 @@ impl Game {
         }
         if let Some(e) = self.sign_edit.as_mut() {
             e.3 += 1;
+        }
+        if let Some(g) = self.cmd_block_gui.as_mut() {
+            g.tick();
         }
         if let Some(c) = self.chat_screen.as_mut() {
             c.field.cursor_counter += 1;
@@ -4837,6 +4865,27 @@ impl Game {
             || self.screen == Screen::Chat
             || self.screen == Screen::Sign
             || self.screen == Screen::Book
+            || self.screen == Screen::CommandBlock
+    }
+
+    /// `GuiCommandBlock.actionPerformed`
+    fn cmd_block_action(&mut self, a: crate::gui_command_block::CommandBlockAction) -> Request {
+        use crate::gui_command_block::CommandBlockAction as A;
+        match a {
+            A::None => Request::None,
+            A::Done(cmd) => {
+                if let Some(g) = self.cmd_block_gui.take() {
+                    let _ = self.sim.commands.send(Command::SetCommandBlock(g.pos, cmd));
+                }
+                self.screen = Screen::Playing;
+                Request::Grab
+            }
+            A::Cancel => {
+                self.cmd_block_gui = None;
+                self.screen = Screen::Playing;
+                Request::Grab
+            }
+        }
     }
 
     /// What `GuiScreenBook` asked for: closing sends the book when it
@@ -4961,6 +5010,23 @@ impl Game {
 
     /// `GuiScreen.keyTyped` for the screens that take text.
     pub fn text_key(&mut self, ch: char, code: i32, ctrl: bool, shift: bool) -> Request {
+        if self.screen == Screen::CommandBlock {
+            let (w, h) = self.gui_size();
+            let atlas = self.atlas.clone();
+            let ui = crate::gui::Ui::new(&atlas, w, h);
+            let mut clip = self
+                .shell
+                .as_ref()
+                .map_or_else(String::new, |s| s.clipboard.clone());
+            let a = match self.cmd_block_gui.as_mut() {
+                Some(g) => g.key(&ui, ch, code, ctrl, shift, &mut clip),
+                None => crate::gui_command_block::CommandBlockAction::Cancel,
+            };
+            if let Some(s) = self.shell.as_mut() {
+                s.clipboard = clip;
+            }
+            return self.cmd_block_action(a);
+        }
         if self.screen == Screen::Book {
             let (w, h) = self.gui_size();
             let atlas = self.atlas.clone();
@@ -5651,6 +5717,22 @@ impl Game {
                             self.sound("gui.button.press", None, 1.0, 1.0);
                         }
                         self.book_action(a)
+                    }
+                    None => Request::None,
+                }
+            }
+            Screen::CommandBlock => {
+                let (w, h) = self.gui_size();
+                let atlas = self.atlas.clone();
+                let ui = crate::gui::Ui::new(&atlas, w, h);
+                let m = self.gui_mouse();
+                let r = self.cmd_block_gui.as_mut().map(|g| g.click(&ui, m, button as u8));
+                match r {
+                    Some((pressed, a)) => {
+                        if pressed {
+                            self.sound("gui.button.press", None, 1.0, 1.0);
+                        }
+                        self.cmd_block_action(a)
                     }
                     None => Request::None,
                 }
@@ -7526,6 +7608,11 @@ impl Game {
                 }
             }
             Screen::Sign => self.draw_sign_editor(&mut ui, m),
+            Screen::CommandBlock => {
+                if let Some(g) = self.cmd_block_gui.as_mut() {
+                    g.draw(&mut ui, &self.lang, m);
+                }
+            }
             Screen::Book => {
                 let w = ui.w;
                 if let Some(b) = self.book_gui.as_ref() {
@@ -8373,4 +8460,18 @@ fn draw_player_list(ui: &mut crate::gui::Ui, row: &(String, i32)) {
             ui.icon((x + width - 12) as f32, y as f32, 0.0, 176.0, 10.0, 8.0);
         }
     }
+}
+
+/// `EnumChatFormatting.getTextWithoutFormattingCodes`
+fn strip_codes(s: &str) -> String {
+    let mut out = String::new();
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c == '\u{a7}' {
+            it.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }

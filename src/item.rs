@@ -461,6 +461,7 @@ pub fn display_name(s: &Stack) -> String {
             PLANKS => format!("{} Wood Planks", wood[m.min(5)]),
 
             BEDROCK => "Bedrock".into(),
+            COMMAND_BLOCK => "Command Block".into(),
             FLOWING_WATER | WATER => "Water".into(),
             FLOWING_LAVA | LAVA => "Lava".into(),
             SAND => if s.meta == 1 { "Red Sand" } else { "Sand" }.into(),
@@ -674,7 +675,8 @@ pub fn hardness(id: u8) -> f32 {
         DIRT | SAND | ICE | PACKED_ICE => 0.5,
         COBBLESTONE | PLANKS | LOG | LOG2 | STONE_SLAB | MOSSY_COBBLESTONE | WOODEN_SLAB
         | DOUBLE_WOODEN_SLAB => 2.0,
-        BEDROCK | PISTON_EXTENSION => -1.0,
+        // setBlockUnbreakable
+        BEDROCK | PISTON_EXTENSION | COMMAND_BLOCK => -1.0,
         FLOWING_WATER | WATER | FLOWING_LAVA | LAVA => 100.0,
         GOLD_ORE | IRON_ORE | COAL_ORE | LAPIS_ORE | DIAMOND_ORE | REDSTONE_ORE | EMERALD_ORE => {
             3.0
@@ -916,6 +918,8 @@ pub fn drops(id: u8, meta: i32, r: &mut JavaRandom) -> Vec<Stack> {
     let one = |i: ItemId, m: i32| vec![Stack::new(i, m, 1)];
     match id {
         STONE => one(COBBLESTONE as ItemId, 0),
+        // BlockCommandBlock.quantityDropped: 0
+        COMMAND_BLOCK => Vec::new(),
         GRASS | MYCELIUM => one(DIRT as ItemId, 0),
         DIRT => one(DIRT as ItemId, 0),
         GRAVEL => {

@@ -139,6 +139,7 @@ pub const CAKE: u8 = 92;
 pub const PUMPKIN_STEM: u8 = 104;
 pub const MELON_STEM: u8 = 105;
 pub const FENCE_GATE: u8 = 107;
+pub const COMMAND_BLOCK: u8 = 137;
 pub const BEACON: u8 = 138;
 pub const SKULL: u8 = 144;
 pub const COBBLESTONE_WALL: u8 = 139;
@@ -619,6 +620,8 @@ fn build() -> [BlockInfo; 256] {
         (QUARTZ_BLOCK, M::Rock),
         (HAY_BLOCK, M::Grass),
         (COAL_BLOCK, M::Rock),
+        // BlockCommandBlock: Material.iron
+        (COMMAND_BLOCK, M::Iron),
     ] {
         t[id as usize] = cube(m);
     }
@@ -1539,6 +1542,7 @@ pub fn texture_name(id: u8, meta: u8, face: usize) -> Option<&'static str> {
         SOUL_SAND => "soul_sand",
         GLOWSTONE => "glowstone",
         BEACON => "beacon",
+        COMMAND_BLOCK => "command_block",
         // BlockRedstoneDiode.getIcon: the bottom is the torch
         // BlockRedstoneComparator.getIcon: lit when powered (block or bit 8)
         UNPOWERED_COMPARATOR | POWERED_COMPARATOR => {

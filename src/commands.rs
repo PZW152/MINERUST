@@ -452,11 +452,15 @@ impl Sim {
         let name = args[0].to_lowercase();
         let a = &args[1..];
         let feet = self.play.player.0;
-        let bpos = [
-            feet[0].floor() as i32,
-            (feet[1] + 0.5).floor() as i32,
-            feet[2].floor() as i32,
-        ];
+        // ICommandSender.getPlayerCoordinates: a command block's own
+        let bpos = match &self.cmd_sender {
+            Some((p, _)) => *p,
+            None => [
+                feet[0].floor() as i32,
+                (feet[1] + 0.5).floor() as i32,
+                feet[2].floor() as i32,
+            ],
+        };
         match name.as_str() {
             "help" | "?" => {
                 // CommandHelp: seven usages a page
@@ -911,19 +915,17 @@ impl Sim {
                 }
                 let mut m = ChatMsg::tr(
                     "chat.type.announcement",
-                    vec![self.display_name(), a.join(" ")],
+                    vec![self.sender_name(), a.join(" ")],
                 );
                 m.color = Some('d');
-                out.push(m);
+                self.broadcast(m, out);
             }
             "me" => {
                 if a.is_empty() {
                     return Err(usage("commands.me.usage"));
                 }
-                out.push(ChatMsg::tr(
-                    "chat.type.emote",
-                    vec![self.display_name(), a.join(" ")],
-                ));
+                let m = ChatMsg::tr("chat.type.emote", vec![self.sender_name(), a.join(" ")]);
+                self.broadcast(m, out);
             }
             "summon" => self.summon(a, bpos, out)?,
             "achievement" => {
@@ -1156,8 +1158,23 @@ impl Sim {
                 if a[0] != PLAYER_NAME && a[0] != "@p" {
                     return Err(fail("commands.generic.player.notFound", vec![]));
                 }
-                // the only player is the sender
-                return Err(fail("commands.message.sameTarget", vec![]));
+                let Some((_, name)) = self.cmd_sender.clone() else {
+                    // the only player is the sender
+                    return Err(fail("commands.message.sameTarget", vec![]));
+                };
+                // CommandMessage: whispered to the player, echoed back
+                let text = a[1..].join(" ");
+                let mut m = ChatMsg::tr("commands.message.display.incoming", vec![name, text.clone()]);
+                m.color = Some('7');
+                m.italic = true;
+                self.chat_out.push(m);
+                let mut m = ChatMsg::tr(
+                    "commands.message.display.outgoing",
+                    vec![PLAYER_NAME.into(), text],
+                );
+                m.color = Some('7');
+                m.italic = true;
+                out.push(m);
             }
             // CommandSpreadPlayers
             "spreadplayers" => {
@@ -1316,7 +1333,7 @@ impl Sim {
                     .and_then(|j| crate::chat_json::formatted(&j, &lang))
                     .map_err(|e| fail("commands.tellraw.jsonException", vec![e]))?;
                 // the formatted text as it is (a pattern with no key)
-                out.push(ChatMsg::tr("%s", vec![text]));
+                self.broadcast(ChatMsg::tr("%s", vec![text]), out);
             }
             _ => return Err(fail("commands.generic.notFound", vec![])),
         }
@@ -1492,6 +1509,83 @@ impl Sim {
                 }
             }
             _ => Err(usage("commands.scoreboard.usage")),
+        }
+    }
+
+    /// `ICommandSender.func_145748_c_`: the command block's name, or the
+    /// player's as its team shows it.
+    fn sender_name(&self) -> String {
+        match &self.cmd_sender {
+            Some((_, n)) => n.clone(),
+            None => self.display_name(),
+        }
+    }
+
+    /// A message for every player (`sendChatMsg`): the sender sees it
+    /// either way, and a command block is not a player.
+    fn broadcast(&mut self, m: ChatMsg, out: &mut Vec<ChatMsg>) {
+        if self.cmd_sender.is_some() {
+            self.chat_out.push(m);
+        } else {
+            out.push(m);
+        }
+    }
+
+    /// `BlockCommandBlock.updateTick` for the blocks whose tick came:
+    /// `CommandBlockLogic.trigger` (`executeCommand` as the block, its
+    /// success count kept for comparators), the last message as the
+    /// block's output, the operators told when `commandBlockOutput` is on
+    /// (`notifyOperators`), then `updateNeighborsAboutBlockChange`.
+    pub(super) fn run_command_blocks(&mut self) {
+        for p in std::mem::take(&mut self.command_blocks_due) {
+            if self.world.peek_block(p[0], p[1], p[2]) != crate::block::COMMAND_BLOCK {
+                continue;
+            }
+            let Some(crate::play::Tile::CommandBlock { command, name, track, .. }) =
+                self.play.tiles.get(&p).cloned()
+            else {
+                continue;
+            };
+            let line = command.strip_prefix('/').unwrap_or(&command).trim().to_string();
+            let mut out = Vec::new();
+            self.cmd_sender = Some((p, name.clone()));
+            let ok = !line.is_empty()
+                && match self.run_command(&line, &mut out) {
+                    Ok(()) => true,
+                    Err(Fail(m)) => {
+                        out.push(m);
+                        false
+                    }
+                };
+            self.cmd_sender = None;
+            if crate::gamerules::string("commandBlockOutput") == "true" {
+                for m in out.iter().filter(|m| is_notice(m)) {
+                    let mut nested = format!("\u{6}{}", m.key);
+                    for a in &m.args {
+                        nested.push('\u{1f}');
+                        nested.push_str(a);
+                    }
+                    let mut admin = ChatMsg::tr("chat.type.admin", vec![name.clone(), nested]);
+                    admin.color = Some('7');
+                    admin.italic = true;
+                    self.chat_out.push(admin);
+                }
+            }
+            let lang = crate::lang::shared();
+            if let Some(crate::play::Tile::CommandBlock { success, last_output, .. }) =
+                self.play.tiles.get_mut(&p)
+            {
+                *success = ok as i32;
+                if track {
+                    if let Some(m) = out.last() {
+                        // "[HH:mm:ss] " and the message, as chat JSON
+                        let t = format!("[{}] {}", clock(), m.text(&lang));
+                        *last_output = Some(json_text(&t));
+                    }
+                }
+            }
+            self.world.container_signal.insert(p, ok as i32);
+            self.world.notify_neighbours(p[0], p[1], p[2], crate::block::COMMAND_BLOCK);
         }
     }
 
@@ -1877,6 +1971,49 @@ fn hash_set(v: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// The messages `notifyOperators` sends (a command's success), not the
+/// ones it gives only its sender (failures, lists, help).
+fn is_notice(m: &ChatMsg) -> bool {
+    m.color.is_none()
+        && m.key.starts_with("commands.")
+        && !m.key.contains(".list.")
+        && !m.key.starts_with("commands.help")
+        && !m.key.starts_with("commands.message.")
+}
+
+/// `ChatComponentText` as `IChatComponent$Serializer` writes it.
+pub fn json_text(t: &str) -> String {
+    let mut s = String::from("{\"text\":\"");
+    for c in t.chars() {
+        match c {
+            '"' => s.push_str("\\\""),
+            '\\' => s.push_str("\\\\"),
+            '\n' => s.push_str("\\n"),
+            c if (c as u32) < 0x20 => s.push_str(&format!("\\u{:04x}", c as u32)),
+            c => s.push(c),
+        }
+    }
+    s.push_str("\"}");
+    s
+}
+
+/// `new SimpleDateFormat("HH:mm:ss").format(new Date())`: the local time.
+fn clock() -> String {
+    #[cfg(windows)]
+    {
+        let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+        unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+        format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond)
+    }
+    #[cfg(not(windows))]
+    {
+        let s = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2114,6 +2251,61 @@ mod tests {
         }
         assert!(sent_back, "Return to Sender");
         assert!(sim.mobs.list.iter().find(|m| m.id == g).map_or(true, |m| m.health <= 0.0));
+    }
+
+    /// BlockCommandBlock: a rising redstone signal runs the command once as
+    /// "@" at the block, the comparator output is the success count, the
+    /// operators hear of it and the block keeps the last output.
+    #[test]
+    fn command_block_runs_on_redstone() {
+        use crate::play::Tile;
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        for _ in 0..20 {
+            sim.step(&[], &mut Vec::new());
+        }
+        let p = sim.play.player.0;
+        let b = [p[0].floor() as i32 + 3, p[1].floor() as i32 + 1, p[2].floor() as i32];
+        sim.world.set_block(b[0], b[1], b[2], crate::block::COMMAND_BLOCK, 0, 3);
+        sim.play.tiles.insert(b, Tile::command_block());
+        sim.step(&[Command::SetCommandBlock(b, "/scoreboard objectives add n dummy".into())], &mut Vec::new());
+        let mut chat = Vec::new();
+        let mut ev = Vec::new();
+        sim.world.set_block(b[0], b[1] + 1, b[2], crate::block::REDSTONE_BLOCK, 0, 3);
+        for _ in 0..4 {
+            sim.step(&[], &mut ev);
+        }
+        for e in ev {
+            if let Event::Chat(v) = e {
+                chat.extend(v);
+            }
+        }
+        assert!(sim.scoreboard.objective("n").is_some());
+        assert!(chat.iter().any(|m| m.key == "chat.type.admin" && m.args[0] == "@"), "{chat:?}");
+        let Some(Tile::CommandBlock { success, last_output, .. }) = sim.play.tiles.get(&b) else {
+            panic!()
+        };
+        assert_eq!(*success, 1);
+        let o = last_output.as_ref().unwrap();
+        assert!(o.contains("Added new objective") || o.contains("objectives.add.success"), "{o}");
+        assert_eq!(sim.world.meta(b[0], b[1], b[2]) & 1, 1);
+        // still powered: no second run (the objective exists now, so a
+        // second run would fail and leave 0)
+        for _ in 0..4 {
+            sim.step(&[], &mut Vec::new());
+        }
+        assert!(matches!(sim.play.tiles.get(&b), Some(Tile::CommandBlock { success: 1, .. })));
+        // a survival player may not change it
+        sim.play.mode = GameMode::Survival;
+        sim.step(&[Command::SetCommandBlock(b, "/say no".into())], &mut Vec::new());
+        assert!(matches!(sim.play.tiles.get(&b), Some(Tile::CommandBlock { command, .. }) if command.contains("objectives")));
     }
 
     /// CommandScoreboard: objectives, scores, teams and the sidebar.
