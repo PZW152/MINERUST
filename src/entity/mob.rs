@@ -6602,6 +6602,10 @@ fn tick_arrows(
                     if id == block::TNT && a.e.fire > 0 {
                         // ignite(world, x, y, z, 1, shooter): EntityTNTPrimed, fuse 80
                         w.prime_tnt(x, y, z, 80);
+                    } else {
+                        // the rest of onEntityCollidedWithBlock: portals above
+                        // all (the arrow's own hurt from a cactus does nothing)
+                        let _ = super::collide::collided(w, &mut a.e, x, y, z, id);
                     }
                 }
                 _ => {}

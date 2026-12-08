@@ -3845,6 +3845,55 @@ impl Sim {
                 p.vehicles.push(t);
             }
         }
+        // arrows, thrown things and falling blocks (Entity.onEntityUpdate's
+        // portal timer and travelToDimension, as for any entity)
+        let mut arrows = Vec::new();
+        for a in self.mobs.arrows.iter_mut() {
+            if !a.e.dead {
+                if let Some(to) = a.e.portal_step(dim) {
+                    arrows.push((a.id, to));
+                }
+            }
+        }
+        for (id, to) in arrows {
+            let Some(i) = self.mobs.arrows.iter().position(|a| a.id == id) else { continue };
+            let mut a = self.mobs.arrows.remove(i);
+            let to = self.arrive(&mut a.e, to);
+            if let Some(p) = self.parked.iter_mut().find(|p| p.dim == to) {
+                p.mobs.arrows.push(a);
+            }
+        }
+        let mut thrown = Vec::new();
+        for t in self.mobs.throwables.iter_mut() {
+            if !t.e.dead {
+                if let Some(to) = t.e.portal_step(dim) {
+                    thrown.push((t.id, to));
+                }
+            }
+        }
+        for (id, to) in thrown {
+            let Some(i) = self.mobs.throwables.iter().position(|t| t.id == id) else { continue };
+            let mut t = self.mobs.throwables.remove(i);
+            let to = self.arrive(&mut t.e, to);
+            if let Some(p) = self.parked.iter_mut().find(|p| p.dim == to) {
+                p.mobs.throwables.push(t);
+            }
+        }
+        let mut falling = Vec::new();
+        for (k, f) in play.falling.iter_mut().enumerate() {
+            if !f.e.dead {
+                if let Some(to) = f.e.portal_step(dim) {
+                    falling.push((k, to));
+                }
+            }
+        }
+        for (k, to) in falling.into_iter().rev() {
+            let mut f = play.falling.remove(k);
+            let to = self.arrive(&mut f.e, to);
+            if let Some(p) = self.parked.iter_mut().find(|p| p.dim == to) {
+                p.falling.push(f);
+            }
+        }
     }
 
     /// `ServerConfigurationManager.transferEntityToWorld` and the rest of
@@ -11422,6 +11471,33 @@ mod tests {
         });
         assert!(near, "at the new portal");
         assert!(it.e.time_until_portal > 0, "cooling down");
+    }
+
+    /// Arrows go through like any entity (their block collisions set it).
+    #[test]
+    fn arrows_travel_through_nether_portals() {
+        let (mut sim, x, y, z) = redstone_sim();
+        let w = &mut sim.world;
+        for i in 0..4 {
+            w.set_block(x + i, y, z, block::OBSIDIAN, 0, 3);
+            w.set_block(x + i, y + 4, z, block::OBSIDIAN, 0, 3);
+        }
+        for j in 1..4 {
+            w.set_block(x, y + j, z, block::OBSIDIAN, 0, 3);
+            w.set_block(x + 3, y + j, z, block::OBSIDIAN, 0, 3);
+        }
+        w.set_block(x + 1, y + 1, z, block::FIRE, 0, 3);
+        assert_eq!(sim.world.block(x + 1, y + 1, z), block::PORTAL);
+        let mut a = crate::entity::mob::Arrow::at_pos(4242, [x as f64 + 1.5, (y + 2) as f64 + 0.5, z as f64 - 1.5]);
+        a.e.motion = [0.0, 0.05, 0.6];
+        sim.mobs.arrows.push(a);
+        let away = [x as f64 + 8.5, (y + 1) as f64, z as f64 + 8.5];
+        for _ in 0..8 {
+            sim.step(&[Command::Player(away, [0.0, 0.0], false)], &mut Vec::new());
+        }
+        assert!(sim.mobs.arrows.iter().all(|a| a.id != 4242), "gone from here");
+        let nether = sim.parked.iter().find(|p| p.dim == -1).expect("the Nether was made");
+        assert!(nether.mobs.arrows.iter().any(|a| a.id == 4242), "arrived");
     }
 
     #[test]
