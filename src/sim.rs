@@ -514,6 +514,9 @@ pub struct Sim {
     chat_out: Vec<crate::chat::ChatMsg>,
     /// `/gamemode` ran: the client is told the new mode.
     mode_changed: bool,
+    /// level.dat's `GameType` (`/defaultgamemode`); `None` for a new world,
+    /// which takes the mode it starts in.
+    pub(crate) default_mode: Option<i32>,
     /// Events from commands, sent with the tick's.
     vehicle_events: Vec<Event>,
     /// Sounds from vehicles outside their tick.
@@ -796,6 +799,7 @@ impl Sim {
             teleport_to: None,
             chat_out: Vec::new(),
             mode_changed: false,
+            default_mode: None,
             vehicle_events: Vec::new(),
             vehicle_sounds: Vec::new(),
             next_fireball: 0,
@@ -2795,7 +2799,17 @@ impl Sim {
         self.weather.thunder_time = d.int("thunderTime").unwrap_or(0) as i32;
         self.weather.rain = if self.weather.raining { 1.0 } else { 0.0 };
         self.weather.prev_rain = self.weather.rain;
-        self.play.mode = if d.int("GameType").unwrap_or(0) == 1 {
+        // the world's game type, and the player's own (playerGameType,
+        // taken from the world's when unset: setPlayerGameTypeBasedOnOther)
+        let world_type = d.int("GameType").unwrap_or(0) as i32;
+        self.default_mode = Some(world_type);
+        let own = d
+            .get("Player")
+            .and_then(|p| p.int("playerGameType"))
+            .map(|v| v as i32)
+            .filter(|&v| v >= 0)
+            .unwrap_or(world_type);
+        self.play.mode = if own == 1 {
             GameMode::Creative
         } else {
             GameMode::Survival
@@ -3028,10 +3042,8 @@ impl Sim {
         d.set("rainTime", Nbt::Int(self.weather.rain_time));
         d.set("thundering", Nbt::Byte(self.weather.thundering as i8));
         d.set("thunderTime", Nbt::Int(self.weather.thunder_time));
-        d.set(
-            "GameType",
-            Nbt::Int((self.play.mode == GameMode::Creative) as i32),
-        );
+        let own = (self.play.mode == GameMode::Creative) as i32;
+        d.set("GameType", Nbt::Int(self.default_mode.unwrap_or(own)));
         d.set("version", Nbt::Int(19133));
         d.set("SpawnX", Nbt::Int(self.spawn[0].floor() as i32));
         d.set("SpawnY", Nbt::Int(self.spawn[1].floor() as i32));
@@ -3112,6 +3124,7 @@ impl Sim {
             Nbt::Byte((self.play.mode == GameMode::Creative) as i8),
         );
         player.set("abilities", ab);
+        player.set("playerGameType", Nbt::Int(own));
         d.set("Player", player);
         d.set("initialized", Nbt::Byte(1));
         d.set(

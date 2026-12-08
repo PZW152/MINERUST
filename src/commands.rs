@@ -153,9 +153,10 @@ fn block_by_text(s: &str, notes: &mut Vec<ChatMsg>) -> Result<u16, Fail> {
 }
 
 /// The commands `help` lists, by name, with their usage key.
-const COMMANDS: [(&str, &str); 28] = [
+const COMMANDS: [(&str, &str); 29] = [
     ("achievement", "commands.achievement.usage"),
     ("clear", "commands.clear.usage"),
+    ("defaultgamemode", "commands.defaultgamemode.usage"),
     ("difficulty", "commands.difficulty.usage"),
     ("effect", "commands.effect.usage"),
     ("enchant", "commands.enchant.usage"),
@@ -314,6 +315,7 @@ pub fn tab_complete(text: &str) -> Vec<String> {
             "achievement" if n == 3 => matching_last(a, &players),
             "testforblock" if n == 4 => matching_last(a, &block_names()),
             "difficulty" if n == 1 => matching_last(a, &["peaceful", "easy", "normal", "hard"]),
+            "defaultgamemode" if n == 1 => matching_last(a, &["survival", "creative", "adventure"]),
             "gamemode" if n == 1 => matching_last(a, &["survival", "creative", "adventure"]),
             "gamemode" if n == 2 => matching_last(a, &players),
             "gamerule" if n == 1 => {
@@ -347,6 +349,17 @@ pub fn tab_complete(text: &str) -> Vec<String> {
 }
 
 /// `CommandGameMode.getGameModeFromCommand`
+/// `CommandGameMode.getGameModeFromCommand` as the id kept in level.dat
+/// (0 survival, 1 creative, 2 adventure).
+fn game_type_id(s: &str) -> Result<i32, Fail> {
+    match s.to_lowercase().as_str() {
+        "survival" | "s" => Ok(0),
+        "creative" | "c" => Ok(1),
+        "adventure" | "a" => Ok(2),
+        o => parse_int(o, 0, 2).map(|v| v as i32),
+    }
+}
+
 fn game_mode(s: &str) -> Result<GameMode, Fail> {
     match s.to_lowercase().as_str() {
         "survival" | "s" | "0" => Ok(GameMode::Survival),
@@ -470,6 +483,17 @@ impl Sim {
                     }
                     _ => return Err(usage("commands.time.usage")),
                 }
+            }
+            "defaultgamemode" => {
+                // CommandDefaultGameMode: the world's game type, for players
+                // joining without one of their own
+                if a.is_empty() {
+                    return Err(usage("commands.defaultgamemode.usage"));
+                }
+                let t = game_type_id(a[0])?;
+                self.default_mode = Some(t);
+                let name = ["gameMode.survival", "gameMode.creative", "gameMode.adventure"][t as usize];
+                out.push(ChatMsg::tr("commands.defaultgamemode.success", vec![tr(name)]));
             }
             "gamemode" => {
                 if a.is_empty() {
@@ -1399,6 +1423,29 @@ mod tests {
         let t = run(&mut sim, r#"/tellraw @p {"text":"hi","color":"gold"}"#);
         assert_eq!((t[0].key.as_str(), t[0].args[0].as_str()), ("%s", "\u{a7}6hi\u{a7}r"));
         assert_eq!(run(&mut sim, "/tellraw @p {oops")[0].key, "commands.tellraw.jsonException");
+    }
+
+    /// CommandDefaultGameMode: the world's game type changes, the player's
+    /// own does not.
+    #[test]
+    fn defaultgamemode_sets_the_world_type() {
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Survival,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        let m = run(&mut sim, "/defaultgamemode c");
+        assert_eq!((m[0].key.as_str(), m[0].args.len()), ("commands.defaultgamemode.success", 1));
+        assert_eq!(sim.default_mode, Some(1));
+        assert_eq!(sim.play.mode, GameMode::Survival);
+        assert_eq!(run(&mut sim, "/defaultgamemode 2")[0].key, "commands.defaultgamemode.success");
+        assert_eq!(sim.default_mode, Some(2));
+        assert_eq!(run(&mut sim, "/defaultgamemode 5")[0].key, "commands.generic.num.tooBig");
+        assert_eq!(run(&mut sim, "/defaultgamemode")[0].key, "commands.generic.usage");
     }
 
     #[test]
