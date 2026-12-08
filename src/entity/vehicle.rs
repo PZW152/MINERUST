@@ -361,6 +361,13 @@ impl Tracked {
     pub fn from_nbt(t: &crate::world::anvil::Nbt, id: u32, seed: i64) -> Option<Tracked> {
         let name = t.string("id")?;
         // shouldSetPosAfterLoading: false, the tile places it
+        // EntityLeashKnot.readEntityFromNBT reads nothing: no fence at
+        // 0, 0, 0, so onValidSurface drops it within 100 ticks
+        if name == "LeashKnot" {
+            let mut h = Hanging::knot(id, [0; 3], seed);
+            h.e.read_nbt(t);
+            return Some(Tracked::new(Vehicle::Hang(h)));
+        }
         if name == "Painting" || name == "ItemFrame" {
             let h = Hanging::from_nbt(t, name == "Painting", id, seed);
             return Some(Tracked::new(Vehicle::Hang(h)));

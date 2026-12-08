@@ -1361,6 +1361,10 @@ impl Sim {
                 self.mobs.tnt_from_nbt(&t, p);
                 Some(Summoned::Other)
             }
+            "EyeOfEnderSignal" => {
+                self.summon_eye(&t);
+                Some(Summoned::Other)
+            }
             // spawned even when set dead while reading (gone next tick)
             _ if self.mobs.projectile_from_nbt(&t).is_some() => Some(Summoned::Other),
             _ if self.play.vehicle_from_nbt(&t) => Some(Summoned::Other),
@@ -1679,6 +1683,8 @@ mod tests {
         }
         assert_eq!(again.fireballs.last().unwrap().power, 3);
         assert_eq!(again.arrows.last().unwrap().damage, 7.5);
+        assert_eq!(run(&mut sim, "/summon EyeOfEnderSignal ~ ~2 ~")[0].key, "commands.summon.success");
+        assert_eq!(run(&mut sim, "/summon LeashKnot ~ ~2 ~")[0].key, "commands.summon.success");
         // enchant the held item
         let sel = sim.play.inv.selected;
         sim.play.inv.main = [None; 36];

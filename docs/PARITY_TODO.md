@@ -72,7 +72,7 @@ AI：
 - [ ] 煙火的剩餘部分：煙火之星圖示的疊色、發射時客戶端也會再播一次升空聲（原版兩邊都播，這裡只播伺服器那次）、`fireworksSpark` 以外的 `EntityFireworkSparkFX` 碰撞細節
 - [ ] 拴繩的剩餘部分：存檔裡牽在玩家手上的 `Leash` 寫 UUID 0（讀回時一律當成玩家）、生物死亡時的拴繩、尋路的 `setAvoidsWater(false)` 只對有任務 AI 的生物有用
 - [ ] 地圖的剩餘部分：只送變動的欄（`MapInfo.dirtyMinY`，目前整張送出）、未載入區塊不會為了地圖而載入
-- [ ] 物品展示框的剩餘部分：框中附魔物品的光澤；箭與丟擲物打中畫或展示框（需確認 `canBeCollidedWith` 在箭的碰撞裡有算到）；
+- [ ] 物品展示框的剩餘部分：箭與丟擲物打中畫或展示框（需確認 `canBeCollidedWith` 在箭的碰撞裡有算到）；
       活塞推動或被方塊壓到時的判定只靠每 100 tick 的 `onValidSurface`（與原版相同，但未逐一比對）
 - [ ] 命名牌的剩餘部分：名字標籤畫在實體之後而非
       `renderEntities` 當中（只影響與半透明方塊的混色順序）
@@ -89,7 +89,7 @@ AI：
       「Taking Inventory」。待做：一般統計尚缺 leaveGame、騎乘距離、殺玩家、用弓箭等間接方式的擊殺、創造模式與非放置類的使用次數、統計頁的欄位排序與圖示說明；成就畫面的滾輪縮放（`GuiAchievements` 已完成，縮放固定為 1）；`/achievement give` 只接受成就，不接受一般統計（`StatList.getOneShotStat`）
 - [ ] 資源包、使用統計（Snooper）、直播畫面
 - [ ] 告示牌的 `§k` 亂碼用自己的亂數，不是 `FontRenderer.fontRandom`；輸入法的候選窗位置（`set_ime_cursor_area`，原版由系統決定，需確認）
-- [ ] 指令：scoreboard、debug、publish；`/summon` 還不能造的實體（拴繩結、終界之眼）；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
+- [ ] 指令：scoreboard、debug、publish；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
 
 系統：
 - [ ] 多人與區域網路（協定 5）

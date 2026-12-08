@@ -3283,6 +3283,33 @@ impl Sim {
         self.world.rand = rnd;
     }
 
+    /// `EntityList.createEntityFromNBT("EyeOfEnderSignal")`: its
+    /// readEntityFromNBT reads nothing, so it heads for 0, 0, 0 and
+    /// shatters after 80 ticks (`shatterOrDrop` false).
+    pub(crate) fn summon_eye(&mut self, t: &crate::world::anvil::Nbt) {
+        use crate::world::anvil::Nbt;
+        let d = |l: &[Nbt], i: usize| match l.get(i) {
+            Some(Nbt::Double(v)) => *v,
+            _ => 0.0,
+        };
+        let (p, m) = (t.list("Pos"), t.list("Motion"));
+        let pos = [d(p, 0), d(p, 1), d(p, 2)];
+        let mut motion = [d(m, 0), d(m, 1), d(m, 2)];
+        for v in &mut motion {
+            if v.abs() > 10.0 {
+                *v = 0.0;
+            }
+        }
+        self.eyes.push(EnderEye {
+            pos,
+            prev: pos,
+            motion,
+            target: [0.0; 3],
+            timer: 0,
+            drop: false,
+        });
+    }
+
     /// `ItemEnderEye.onItemRightClick`: thrown towards the nearest stronghold.
     fn use_air(&mut self) {
         let Some(held) = self.play.inv.held() else {
