@@ -132,7 +132,7 @@ fn fill(pattern: &str, args: &[String]) -> String {
 }
 
 /// `textures/gui/container/stats_icons.png` on the GUI sheet.
-const ICONS: (f32, f32) = (0.0, 1280.0);
+pub(crate) const ICONS: (f32, f32) = (0.0, 1280.0);
 
 pub struct StatsScreen {
     pub list: SlotList,

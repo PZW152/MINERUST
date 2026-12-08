@@ -90,20 +90,58 @@ pub fn overworld(seed: i64) -> ChunkProvider {
 /// with their options.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlatInfo {
-    /// Block id and metadata of each y, `None` above the layers.
-    pub layers: Vec<(u8, u8)>,
+    /// `FlatLayerInfo`s bottom up: count, block id, metadata.
+    pub groups: Vec<(i32, u8, u8)>,
     pub biome: i32,
+    /// `worldFeatures` in insertion order (a `HashMap` in the game).
     pub features: Vec<(String, Vec<(String, String)>)>,
+}
+
+/// `String.hashCode`
+fn java_hash(s: &str) -> i32 {
+    let mut h: i32 = 0;
+    for u in s.encode_utf16() {
+        h = h.wrapping_mul(31).wrapping_add(u as i32);
+    }
+    h
+}
+
+/// The iteration order of a Java 8 `HashMap<String, _>` filled in this
+/// order: by bucket of the final table, insertion order within one.
+pub fn hash_map_order<T>(entries: &[(String, T)]) -> Vec<usize> {
+    let mut cap = 16usize;
+    while entries.len() > cap * 3 / 4 {
+        cap *= 2;
+    }
+    let mut idx: Vec<usize> = (0..entries.len()).collect();
+    let bucket = |k: &str| {
+        let h = java_hash(k) as u32;
+        ((h ^ (h >> 16)) as usize) & (cap - 1)
+    };
+    idx.sort_by_key(|&i| (bucket(&entries[i].0), i));
+    idx
 }
 
 impl FlatInfo {
     /// `getDefaultFlatGenerator`: bedrock, two dirt, grass, plains, village.
     pub fn default_info() -> FlatInfo {
         FlatInfo {
-            layers: vec![(7, 0), (3, 0), (3, 0), (2, 0)],
+            groups: vec![(1, 7, 0), (2, 3, 0), (1, 2, 0)],
             biome: 1,
             features: vec![("village".into(), Vec::new())],
         }
+    }
+
+    /// Block id and metadata of each y from 0 up.
+    pub fn layers(&self) -> Vec<(u8, u8)> {
+        let mut out = Vec::new();
+        for &(n, id, m) in &self.groups {
+            for _ in 0..n {
+                out.push((id, m));
+            }
+        }
+        out.truncate(256);
+        out
     }
 
     pub fn has(&self, k: &str) -> bool {
@@ -113,6 +151,56 @@ impl FlatInfo {
     pub fn option(&self, k: &str, o: &str) -> Option<&str> {
         let f = self.features.iter().find(|f| f.0 == k)?;
         f.1.iter().find(|p| p.0 == o).map(|p| p.1.as_str())
+    }
+
+    fn put(&mut self, k: &str, opts: Vec<(String, String)>) {
+        match self.features.iter_mut().find(|f| f.0 == k) {
+            Some(f) => f.1 = opts,
+            None => self.features.push((k.to_string(), opts)),
+        }
+    }
+
+    /// `FlatGeneratorInfo.toString`
+    pub fn to_preset(&self) -> String {
+        let mut s = String::from("2;");
+        for (i, &(n, id, m)) in self.groups.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            // FlatLayerInfo.toString
+            if n > 1 {
+                s.push_str(&format!("{n}x"));
+            }
+            s.push_str(&id.to_string());
+            if m > 0 {
+                s.push_str(&format!(":{m}"));
+            }
+        }
+        s.push(';');
+        s.push_str(&self.biome.to_string());
+        if self.features.is_empty() {
+            s.push(';');
+            return s;
+        }
+        s.push(';');
+        for (n, i) in hash_map_order(&self.features).into_iter().enumerate() {
+            if n > 0 {
+                s.push(',');
+            }
+            let (k, opts) = &self.features[i];
+            s.push_str(&k.to_lowercase());
+            if !opts.is_empty() {
+                s.push('(');
+                for (n, j) in hash_map_order(opts).into_iter().enumerate() {
+                    if n > 0 {
+                        s.push(' ');
+                    }
+                    s.push_str(&format!("{}={}", opts[j].0, opts[j].1));
+                }
+                s.push(')');
+            }
+        }
+        s
     }
 
     /// `createFlatGeneratorFromString`
@@ -127,19 +215,22 @@ impl FlatInfo {
             return Self::default_info();
         }
         let mut k = if parts.len() == 1 { 0 } else { 1 };
-        let Some(layers) = parts.get(k).and_then(|l| Self::layers(l)) else {
+        let Some(groups) = parts.get(k).and_then(|l| Self::parse_groups(l)) else {
             return Self::default_info();
         };
         k += 1;
-        if layers.is_empty() {
+        if groups.is_empty() {
             return Self::default_info();
         }
-        let mut biome = 1;
+        let mut info = FlatInfo {
+            groups,
+            biome: 1,
+            features: Vec::new(),
+        };
         if version > 0 && parts.len() > k {
-            biome = parts[k].trim().parse().unwrap_or(1);
+            info.biome = parts[k].trim().parse().unwrap_or(1);
             k += 1;
         }
-        let mut features = Vec::new();
         if version > 0 && parts.len() > k {
             for f in parts[k].to_lowercase().split(',') {
                 let mut it = f.splitn(2, '(');
@@ -147,45 +238,47 @@ impl FlatInfo {
                 if name.is_empty() {
                     continue;
                 }
-                let mut opts = Vec::new();
+                let mut opts: Vec<(String, String)> = Vec::new();
                 if let Some(rest) = it.next() {
                     if rest.ends_with(')') && rest.len() > 1 {
                         for o in rest[..rest.len() - 1].split(' ') {
                             let mut kv = o.splitn(2, '=');
                             if let (Some(a), Some(b)) = (kv.next(), kv.next()) {
+                                opts.retain(|x| x.0 != a);
                                 opts.push((a.to_string(), b.to_string()));
                             }
                         }
                     }
                 }
-                features.retain(|x: &(String, Vec<(String, String)>)| x.0 != name);
-                features.push((name.to_string(), opts));
+                info.put(name, opts);
             }
         } else {
-            features.push(("village".into(), Vec::new()));
+            info.put("village", Vec::new());
         }
-        FlatInfo {
-            layers,
-            biome,
-            features,
-        }
+        info
     }
 
     /// `getLayers` with `parseLayer`
-    fn layers(s: &str) -> Option<Vec<(u8, u8)>> {
+    fn parse_groups(s: &str) -> Option<Vec<(i32, u8, u8)>> {
         if s.is_empty() {
             return None;
         }
-        let mut out: Vec<(u8, u8)> = Vec::new();
-        for l in s.split(',') {
+        let mut out = Vec::new();
+        let mut y = 0;
+        // String.split drops trailing empty strings
+        let mut pieces: Vec<&str> = s.split(',').collect();
+        while pieces.len() > 1 && pieces.last() == Some(&"") {
+            pieces.pop();
+        }
+        for l in pieces {
             let mut count = 1;
             let mut it = l.splitn(2, 'x');
             let first = it.next()?;
             let block = match it.next() {
                 Some(b) => {
                     count = first.parse::<i32>().ok()?;
-                    if out.len() as i32 + count >= 256 {
-                        count = 256 - out.len() as i32;
+                    if y + count >= 256 {
+                        count = 256 - y;
                     }
                     count = count.max(0);
                     b
@@ -206,11 +299,9 @@ impl FlatInfo {
             if !(0..=15).contains(&meta) {
                 meta = 0;
             }
-            for _ in 0..count {
-                out.push((id as u8, meta as u8));
-            }
+            out.push((count, id as u8, meta as u8));
+            y += count;
         }
-        out.truncate(256);
         Some(out)
     }
 }
@@ -426,7 +517,7 @@ impl ChunkProvider {
         if let Some(f) = &self.flat {
             let mut blocks = boxed();
             let mut meta = boxed();
-            for (y, &(id, m)) in f.layers.iter().enumerate() {
+            for (y, &(id, m)) in f.layers().iter().enumerate() {
                 for c in 0..256 {
                     blocks[c * 256 + y] = id;
                     meta[c * 256 + y] = if id == 0 { 0 } else { m };
@@ -653,13 +744,15 @@ mod flat_tests {
         let d = FlatInfo::parse("");
         assert_eq!(d, FlatInfo::default_info());
         let c = FlatInfo::parse("2;7,2x3,2;1;village");
-        assert_eq!(c.layers, vec![(7, 0), (3, 0), (3, 0), (2, 0)]);
+        assert_eq!(c.layers(), vec![(7, 0), (3, 0), (3, 0), (2, 0)]);
+        assert_eq!(c.to_preset(), "2;7,2x3,2;1;village");
         assert_eq!(c.biome, 1);
         assert!(c.has("village"));
         let t = FlatInfo::parse(
             "2;7,230x1,5x3,2;3;stronghold,biome_1,decoration,dungeon,mineshaft",
         );
-        assert_eq!(t.layers.len(), 237);
+        assert_eq!(t.layers().len(), 237);
+        assert_eq!(t.to_preset(), "2;7,230x1,5x3,2;3;biome_1,stronghold,decoration,mineshaft,dungeon");
         assert_eq!(t.biome, 3);
         assert!(t.has("dungeon") && !t.has("village"));
         let v = FlatInfo::parse("2;7,2x3,2;1;village(size=3 distance=5)");
@@ -667,12 +760,15 @@ mod flat_tests {
         assert_eq!(v.option("village", "distance"), Some("5"));
         // version 0 (no biome or features): plains and a village
         let o = FlatInfo::parse("0;7,3x1:2");
-        assert_eq!(o.layers, vec![(7, 0), (1, 2), (1, 2), (1, 2)]);
+        assert_eq!(o.layers(), vec![(7, 0), (1, 2), (1, 2), (1, 2)]);
         assert!(o.has("village"));
         // unknown block ids become air, bad metadata 0
-        assert_eq!(FlatInfo::parse("2;7,999,1:20;1;").layers, vec![(7, 0), (0, 0), (1, 0)]);
+        assert_eq!(FlatInfo::parse("2;7,999,1:20;1;").layers(), vec![(7, 0), (0, 0), (1, 0)]);
+        assert_eq!(FlatInfo::parse("2;7,2x3,2,;1;").groups.len(), 3);
         // over 256 layers are cut, a bad layer gives the default
-        assert_eq!(FlatInfo::parse("2;300x1;1;").layers.len(), 256);
+        assert_eq!(FlatInfo::parse("2;300x1;1;").layers().len(), 256);
+        assert_eq!(FlatInfo::parse("2;7;1;").to_preset(), "2;7;1;");
+        assert_eq!(FlatInfo::parse("2;7;1;village(size=3 distance=5)").to_preset(), "2;7;1;village(size=3 distance=5)");
         assert_eq!(FlatInfo::parse("2;ax1;1;"), FlatInfo::default_info());
         assert_eq!(FlatInfo::parse("5;7;1;"), FlatInfo::default_info());
     }

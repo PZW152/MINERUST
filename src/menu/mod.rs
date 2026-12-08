@@ -47,6 +47,8 @@ pub struct NewWorld {
     pub cheats: bool,
     /// `WorldType.worldTypes` index
     pub world_type: usize,
+    /// `chunkProviderSettingsJson`: the superflat preset
+    pub generator_options: String,
 }
 
 /// `WorldType`: the creatable ones in `worldTypes` order.
@@ -84,6 +86,7 @@ pub struct SaveInfo {
     pub cheats: bool,
     pub seed: i64,
     pub generator: String,
+    pub generator_options: String,
     pub structures: bool,
 }
 
@@ -119,6 +122,7 @@ pub fn save_list(saves: &Path) -> Vec<SaveInfo> {
             cheats: d.int("allowCommands").unwrap_or(0) != 0,
             seed: d.int("RandomSeed").unwrap_or(0),
             generator: d.string("generatorName").unwrap_or("default").to_string(),
+            generator_options: d.string("generatorOptions").unwrap_or("").to_string(),
             structures: d.int("MapFeatures").unwrap_or(1) != 0,
         });
     }
@@ -178,6 +182,10 @@ pub enum Screen {
     Achievements(Basic, Box<crate::gui_achievements::State>),
     /// `GuiStats` (its General page)
     Stats(Basic, Box<crate::gui_stats::StatsScreen>),
+    /// `GuiCreateFlatWorld`
+    FlatWorld(Box<FlatWorld>),
+    /// `GuiFlatPresets`
+    FlatPresets(Box<FlatPresets>),
 }
 
 /// A screen of plain and option buttons.
@@ -253,6 +261,10 @@ impl Menu {
             "controls" => Screen::Controls(Controls::new()),
             "language" => Screen::Language(LanguageScreen::new()),
             "chat" => Screen::ChatOptions(b(), 0.0),
+            "flat" => Screen::FlatWorld(Box::new(FlatWorld::new(""))),
+            "presets" => Screen::FlatPresets(Box::new(FlatPresets::new(
+                crate::world::gen::chunk_provider::FlatInfo::default_info().to_preset(),
+            ))),
             _ => return,
         };
         self.stack.push(s);
@@ -309,6 +321,7 @@ impl Menu {
                 c.seed.cursor_counter += 1;
             }
             Some(Screen::Rename(r)) => r.field.cursor_counter += 1,
+            Some(Screen::FlatPresets(p)) => p.field.cursor_counter += 1,
             Some(Screen::Achievements(_, a)) => a.tick(),
             _ => {}
         }
@@ -330,6 +343,8 @@ impl Menu {
             Screen::Video(s) => &mut s.buttons,
             Screen::Controls(s) => &mut s.buttons,
             Screen::Language(s) => &mut s.buttons,
+            Screen::FlatWorld(s) => &mut s.buttons,
+            Screen::FlatPresets(s) => &mut s.buttons,
         })
     }
 
@@ -383,6 +398,61 @@ impl Menu {
                 ui.centered(ctx.lang.get("selectWorld.title"), w / 2.0, 20.0, 0xFFFFFF);
             }
             Screen::CreateWorld(s) => s.draw(ui, ctx, w),
+            Screen::FlatWorld(s) => {
+                // GuiCreateFlatWorld.drawScreen
+                default_background(ui, ctx.in_world);
+                let lang = ctx.lang;
+                let groups = s.info.groups.clone();
+                let n = groups.len();
+                s.list.selected = s.selected;
+                s.list.draw(ui, m, down, n, None, &mut events, &mut |ui, i, x, y, _h| {
+                    // Details.drawSlot: the layers top down
+                    let (count, id, meta) = groups[n - i - 1];
+                    let stack = (id != 0).then(|| crate::item::Stack::new(id as u16, meta as i32, 1));
+                    ui.sheet(x + 1.0, y + 1.0, crate::gui_stats::ICONS.0, crate::gui_stats::ICONS.1, 18.0, 18.0);
+                    let name = match &stack {
+                        Some(st) => {
+                            crate::screens::draw_stack_with(ui, st, x + 2.0, y + 2.0, None);
+                            crate::item_text::display_name(st, lang)
+                        }
+                        None => "Air".to_string(),
+                    };
+                    ui.text(&name, x + 18.0 + 5.0, y + 3.0, 0xFFFFFF, false);
+                    let key = if i == 0 {
+                        "createWorld.customize.flat.layer.top"
+                    } else if i == n - 1 {
+                        "createWorld.customize.flat.layer.bottom"
+                    } else {
+                        "createWorld.customize.flat.layer"
+                    };
+                    let t = lang.format(key, &[count.to_string()]);
+                    let tw = ui.text_width(&t);
+                    ui.text(&t, x + 2.0 + 213.0 - tw, y + 3.0, 0xFFFFFF, false);
+                });
+                ui.centered(lang.get("createWorld.customize.flat.title"), w / 2.0, 8.0, 0xFFFFFF);
+                let x = (w as i32 / 2 - 92 - 16) as f32;
+                ui.text(lang.get("createWorld.customize.flat.tile"), x, 32.0, 0xFFFFFF, true);
+                let ht = lang.get("createWorld.customize.flat.height");
+                let tw = ui.text_width(ht);
+                ui.text(ht, x + 2.0 + 213.0 - tw, 32.0, 0xFFFFFF, true);
+            }
+            Screen::FlatPresets(s) => {
+                // GuiFlatPresets.drawScreen
+                default_background(ui, ctx.in_world);
+                let lang = ctx.lang;
+                let presets = flat_presets();
+                s.list.selected = s.selected;
+                s.list.draw(ui, m, down, presets.len(), None, &mut events, &mut |ui, i, x, y, _h| {
+                    let (name, icon, _) = &presets[i];
+                    ui.sheet(x + 1.0, y + 1.0, crate::gui_stats::ICONS.0, crate::gui_stats::ICONS.1, 18.0, 18.0);
+                    crate::screens::draw_stack_with(ui, &crate::item::Stack::new(*icon, 0, 1), x + 2.0, y + 2.0, None);
+                    ui.text(name, x + 18.0 + 5.0, y + 6.0, 0xFFFFFF, false);
+                });
+                ui.centered(lang.get("createWorld.customize.presets.title"), w / 2.0, 8.0, 0xFFFFFF);
+                ui.text(lang.get("createWorld.customize.presets.share"), 50.0, 30.0, 10526880, true);
+                ui.text(lang.get("createWorld.customize.presets.list"), 50.0, 70.0, 10526880, true);
+                s.field.draw(ui);
+            }
             Screen::Rename(s) => {
                 default_background(ui, ctx.in_world);
                 ui.centered(
@@ -525,6 +595,20 @@ impl Menu {
                     });
                 }
             }
+            Some(Screen::FlatWorld(s)) => {
+                // Details.elementClicked, then onLayersChanged
+                s.selected = i as i32;
+                s.update_buttons();
+            }
+            Some(Screen::FlatPresets(s)) => {
+                // ListSlot.elementClicked: the preset's string in the field
+                s.selected = i as i32;
+                if let Some(p) = flat_presets().get(i) {
+                    let t = p.2.clone();
+                    s.field.set_text(_ui, &t);
+                }
+                s.update_buttons();
+            }
             Some(Screen::Language(_)) => {
                 if let Some(l) = ctx.languages.get(i) {
                     if ctx.settings.language != l.code {
@@ -611,6 +695,7 @@ impl Menu {
                 }
             }
             Some(Screen::Rename(r)) => r.field.click(ui, m, button),
+            Some(Screen::FlatPresets(p)) => p.field.click(ui, m, button),
             _ => {}
         }
         Action::None
@@ -650,6 +735,8 @@ impl Menu {
             Some(Screen::Language(s)) => s.list.wheel(m, up),
             Some(Screen::Video(s)) => s.list.wheel(m, up),
             Some(Screen::Controls(s)) => s.list.wheel(m, up),
+            Some(Screen::FlatWorld(s)) => s.list.wheel(m, up),
+            Some(Screen::FlatPresets(s)) => s.list.wheel(m, up),
             _ => {}
         }
     }
@@ -681,6 +768,17 @@ impl Menu {
                     s.calc_save_dir(ctx.saves);
                 }
                 return Action::None;
+            }
+            Some(Screen::FlatPresets(s)) => {
+                // keyTyped: the field first, then Escape
+                let (ctrl, shift) = (ctx.ctrl, ctx.shift);
+                if s.field.focused {
+                    s.field.key(ui, c, code, ctrl, shift, ctx.clipboard);
+                    s.update_buttons();
+                    if code != 1 {
+                        return Action::None;
+                    }
+                }
             }
             Some(Screen::Rename(s)) => {
                 let (ctrl, shift) = (ctx.ctrl, ctx.shift);
@@ -828,9 +926,61 @@ impl Menu {
                 }
             }
             Screen::CreateWorld(c) => {
+                if b.id == 8 && b.enabled {
+                    let f = FlatWorld::new(&c.flat_options);
+                    self.open(Screen::FlatWorld(Box::new(f)), ui, ctx);
+                    return Action::None;
+                }
                 return match c.action(b, ui, ctx) {
                     Some(a) => a,
                     None => self.back(ui, ctx),
+                };
+            }
+            Screen::FlatWorld(f) => {
+                if !b.enabled {
+                    return Action::None;
+                }
+                match b.id {
+                    1 => return self.back(ui, ctx),
+                    0 => {
+                        let preset = f.info.to_preset();
+                        self.stack.pop();
+                        if let Some(Screen::CreateWorld(c)) = self.stack.last_mut() {
+                            c.flat_options = preset;
+                        }
+                        let (w, h) = (self.w, self.h);
+                        if let Some(t) = self.stack.last_mut() {
+                            init(t, ui, ctx, w, h);
+                        }
+                        self.selected = None;
+                    }
+                    5 => {
+                        let p = FlatPresets::new(f.info.to_preset());
+                        self.open(Screen::FlatPresets(Box::new(p)), ui, ctx);
+                    }
+                    4 if f.has_selection() => {
+                        let n = f.info.groups.len();
+                        f.info.groups.remove(n - f.selected as usize - 1);
+                        f.selected = f.selected.min(f.info.groups.len() as i32 - 1);
+                        f.update_buttons();
+                    }
+                    _ => {}
+                }
+            }
+            Screen::FlatPresets(p) => {
+                if b.id == 0 && p.valid() {
+                    let info = crate::world::gen::chunk_provider::FlatInfo::parse(&p.field.text());
+                    self.stack.pop();
+                    if let Some(Screen::FlatWorld(f)) = self.stack.last_mut() {
+                        f.info = info;
+                    }
+                    let (w, h) = (self.w, self.h);
+                    if let Some(t) = self.stack.last_mut() {
+                        init(t, ui, ctx, w, h);
+                    }
+                    self.selected = None;
+                } else if b.id == 1 {
+                    return self.back(ui, ctx);
                 }
             }
             Screen::Multiplayer(_) => {
@@ -1307,6 +1457,54 @@ fn init(s: &mut Screen, ui: &Ui, ctx: &mut Ctx, w: f32, h: f32) {
             l.list = SlotList::new(w, h, 32.0, h - 65.0 + 4.0, 18.0);
             l.list.amount = amount;
         }
+        Screen::FlatWorld(f) => {
+            // GuiCreateFlatWorld.initGui: a new Details list
+            f.list = SlotList::new(w, h, 43.0, h - 60.0, 24.0);
+            f.list.scrollbar_x = w - 70.0;
+            f.selected = -1;
+            let mut add = Button::new(
+                2,
+                cx - 154.0,
+                h - 52.0,
+                100.0,
+                20.0,
+                format!("{} (NYI)", t("createWorld.customize.flat.addLayer")),
+            );
+            let mut edit = Button::new(
+                3,
+                cx - 50.0,
+                h - 52.0,
+                100.0,
+                20.0,
+                format!("{} (NYI)", t("createWorld.customize.flat.editLayer")),
+            );
+            add.visible = false;
+            edit.visible = false;
+            f.buttons = vec![
+                add,
+                edit,
+                Button::new(4, cx - 155.0, h - 52.0, 150.0, 20.0, t("createWorld.customize.flat.removeLayer")),
+                Button::new(0, cx - 155.0, h - 28.0, 150.0, 20.0, t("gui.done")),
+                Button::new(5, cx + 5.0, h - 52.0, 150.0, 20.0, t("createWorld.customize.presets")),
+                Button::new(1, cx + 5.0, h - 28.0, 150.0, 20.0, t("gui.cancel")),
+            ];
+            f.update_buttons();
+        }
+        Screen::FlatPresets(p) => {
+            // GuiFlatPresets.initGui
+            let text = p.field.text();
+            let text = if p.inited { text } else { p.initial.clone() };
+            p.inited = true;
+            p.field = TextField::new(50.0, 40.0, w - 100.0, 20.0);
+            p.field.max_len = 1230;
+            p.field.set_text(ui, &text);
+            p.list = SlotList::new(w, h, 80.0, h - 37.0, 24.0);
+            p.buttons = vec![
+                Button::new(0, cx - 155.0, h - 28.0, 150.0, 20.0, t("createWorld.customize.presets.select")),
+                Button::new(1, cx + 5.0, h - 28.0, 150.0, 20.0, t("gui.cancel")),
+            ];
+            p.update_buttons();
+        }
         Screen::Ingame(g) => {
             let b = -16.0;
             let h4 = (h as i32 / 4) as f32;
@@ -1517,6 +1715,121 @@ pub struct YesNo {
     pub folder: String,
 }
 
+/// `GuiFlatPresets.FLAT_WORLD_PRESETS`: name, icon item and the preset
+/// string `registerPreset` makes (layers given top down, features in order).
+pub fn flat_presets() -> Vec<(&'static str, u16, String)> {
+    use crate::world::gen::chunk_provider::FlatInfo;
+    let p = |name, icon, biome: i32, feats: &[&str], layers: &[(i32, u8)]| {
+        let info = FlatInfo {
+            groups: layers.iter().rev().map(|&(n, id)| (n, id, 0)).collect(),
+            biome,
+            features: feats.iter().map(|f| (f.to_string(), Vec::new())).collect(),
+        };
+        (name, icon, info.to_preset())
+    };
+    vec![
+        p("Classic Flat", 2, 1, &["village"], &[(1, 2), (2, 3), (1, 7)]),
+        p(
+            "Tunnelers' Dream",
+            1,
+            3,
+            &["biome_1", "dungeon", "decoration", "stronghold", "mineshaft"],
+            &[(1, 2), (5, 3), (230, 1), (1, 7)],
+        ),
+        p("Water World", 8, 1, &["village", "biome_1"], &[(90, 9), (5, 12), (5, 3), (5, 1), (1, 7)]),
+        p(
+            "Overworld",
+            31,
+            1,
+            &["village", "biome_1", "decoration", "stronghold", "mineshaft", "dungeon", "lake", "lava_lake"],
+            &[(1, 2), (3, 3), (59, 1), (1, 7)],
+        ),
+        p("Snowy Kingdom", 78, 12, &["village", "biome_1"], &[(1, 78), (1, 2), (3, 3), (59, 1), (1, 7)]),
+        p("Bottomless Pit", 288, 1, &["village", "biome_1"], &[(1, 2), (3, 3), (2, 4)]),
+        p(
+            "Desert",
+            12,
+            2,
+            &["village", "biome_1", "decoration", "stronghold", "mineshaft", "dungeon"],
+            &[(8, 12), (52, 24), (3, 1), (1, 7)],
+        ),
+        p("Redstone Ready", 331, 2, &[], &[(52, 24), (3, 1), (1, 7)]),
+    ]
+}
+
+/// `GuiCreateFlatWorld`
+pub struct FlatWorld {
+    pub buttons: Vec<Button>,
+    pub list: SlotList,
+    pub info: crate::world::gen::chunk_provider::FlatInfo,
+    /// `Details.selectedLayer` (rows counted from the top)
+    pub selected: i32,
+}
+
+impl FlatWorld {
+    fn new(preset: &str) -> FlatWorld {
+        FlatWorld {
+            buttons: Vec::new(),
+            list: SlotList::new(0.0, 0.0, 0.0, 0.0, 24.0),
+            info: crate::world::gen::chunk_provider::FlatInfo::parse(preset),
+            selected: -1,
+        }
+    }
+
+    fn has_selection(&self) -> bool {
+        self.selected > -1 && (self.selected as usize) < self.info.groups.len()
+    }
+
+    /// `onLayersChanged`
+    fn update_buttons(&mut self) {
+        let sel = self.has_selection();
+        for b in self.buttons.iter_mut() {
+            match b.id {
+                4 => b.enabled = sel,
+                2 | 3 => b.enabled = false,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `GuiFlatPresets`
+pub struct FlatPresets {
+    pub buttons: Vec<Button>,
+    pub list: SlotList,
+    pub field: TextField,
+    pub selected: i32,
+    initial: String,
+    inited: bool,
+}
+
+impl FlatPresets {
+    fn new(initial: String) -> FlatPresets {
+        FlatPresets {
+            buttons: Vec::new(),
+            list: SlotList::new(0.0, 0.0, 0.0, 0.0, 24.0),
+            field: TextField::new(0.0, 0.0, 0.0, 20.0),
+            selected: -1,
+            initial,
+            inited: false,
+        }
+    }
+
+    /// `hasValidSelection`
+    fn valid(&self) -> bool {
+        (self.selected > -1 && (self.selected as usize) < flat_presets().len())
+            || self.field.text().chars().count() > 1
+    }
+
+    /// `updateButtonValidity`
+    fn update_buttons(&mut self) {
+        let ok = self.valid();
+        if let Some(b) = self.buttons.iter_mut().find(|b| b.id == 0) {
+            b.enabled = ok;
+        }
+    }
+}
+
 /// `GuiCreateWorld`
 pub struct CreateWorld {
     pub buttons: Vec<Button>,
@@ -1534,6 +1847,8 @@ pub struct CreateWorld {
     generated: bool,
     pub more: bool,
     world_type: usize,
+    /// `chunkProviderSettingsJson`
+    pub flat_options: String,
     desc1: String,
     desc2: String,
 }
@@ -1567,6 +1882,7 @@ impl CreateWorld {
             generated: false,
             more: false,
             world_type: 0,
+            flat_options: String::new(),
             desc1: String::new(),
             desc2: String::new(),
         }
@@ -1580,6 +1896,7 @@ impl CreateWorld {
             .iter()
             .position(|t| t.0.eq_ignore_ascii_case(&e.generator))
             .unwrap_or(0);
+        self.flat_options = e.generator_options.clone();
         self.structures = e.structures;
         self.cheats = e.cheats;
         self.mode = if e.hardcore {
@@ -1768,6 +2085,7 @@ impl CreateWorld {
                     bonus_chest: self.bonus && !self.hardcore,
                     cheats: self.cheats && !self.hardcore,
                     world_type: self.world_type,
+                    generator_options: self.flat_options.clone(),
                 };
                 return Some(Action::Play {
                     folder: ctx.saves.join(&self.save_dir),
@@ -1816,6 +2134,7 @@ impl CreateWorld {
             }
             5 => {
                 self.world_type = (self.world_type + 1) % WORLD_TYPES.len();
+                self.flat_options.clear();
                 self.update_display(lang);
                 let m = self.more;
                 self.show_more(m, lang);

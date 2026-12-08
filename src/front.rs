@@ -221,6 +221,7 @@ impl Front {
                     bonus_chest: false,
                     cheats: false,
                     world_type: 0,
+                    generator_options: String::new(),
                 }),
             };
         }
@@ -297,7 +298,7 @@ pub fn new_level_dat(dir: &std::path::Path, w: &NewWorld) -> std::io::Result<()>
             ("RandomSeed", Nbt::Long(w.seed)),
             ("generatorName", Nbt::String(gen.into())),
             ("generatorVersion", Nbt::Int(ver)),
-            ("generatorOptions", Nbt::String(String::new())),
+            ("generatorOptions", Nbt::String(w.generator_options.clone())),
             ("GameType", Nbt::Int(game_type)),
             ("MapFeatures", Nbt::Byte(w.structures as i8)),
             ("SpawnX", Nbt::Int(0)),
