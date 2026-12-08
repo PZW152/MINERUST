@@ -93,6 +93,48 @@ pub enum Tile {
 /// most 6 near, a player within 16, 4 blocks around.
 pub const SPAWNER_DEFAULTS: [i32; 6] = [200, 800, 4, 6, 16, 4];
 
+/// `MobSpawnerBaseLogic.readFromNBT`: the mob, delay and settings.
+pub fn spawner_from_nbt(t: &crate::world::anvil::Nbt) -> (String, i32, [i32; 6]) {
+    let mut cfg = crate::play::SPAWNER_DEFAULTS;
+    let short = |k: &str| t.int(k).map(|v| v as i16 as i32);
+    // each group is read when its first key is there; getShort gives 0
+    // for the others when they are missing
+    let or0 = |k: &str| short(k).unwrap_or(0);
+    if let Some(a) = short("MinSpawnDelay") {
+        cfg[0] = a;
+        cfg[1] = or0("MaxSpawnDelay");
+        cfg[2] = or0("SpawnCount");
+    }
+    if let Some(a) = short("MaxNearbyEntities") {
+        cfg[3] = a;
+        cfg[4] = or0("RequiredPlayerRange");
+    }
+    if let Some(a) = short("SpawnRange") {
+        cfg[5] = a;
+    }
+    // getString: "" when missing, which spawns nothing
+    let mut mob = t.string("EntityId").unwrap_or("").to_string();
+    if mob == "Minecart" {
+        mob = "MinecartRideable".into();
+    }
+    (mob, short("Delay").unwrap_or(0), cfg)
+}
+
+/// `MobSpawnerBaseLogic.writeToNBT`
+pub fn spawner_nbt(mob: &str, delay: i32, cfg: &[i32; 6]) -> Vec<(&'static str, crate::world::anvil::Nbt)> {
+    use crate::world::anvil::Nbt;
+    vec![
+        ("EntityId", Nbt::String(mob.to_string())),
+        ("Delay", Nbt::Short(delay as i16)),
+        ("MinSpawnDelay", Nbt::Short(cfg[0] as i16)),
+        ("MaxSpawnDelay", Nbt::Short(cfg[1] as i16)),
+        ("SpawnCount", Nbt::Short(cfg[2] as i16)),
+        ("MaxNearbyEntities", Nbt::Short(cfg[3] as i16)),
+        ("RequiredPlayerRange", Nbt::Short(cfg[4] as i16)),
+        ("SpawnRange", Nbt::Short(cfg[5] as i16)),
+    ]
+}
+
 impl Tile {
     pub fn spawner(mob: String) -> Tile {
         Tile::Spawner {
@@ -3233,19 +3275,7 @@ impl Play {
                         ],
                     ),
                     // MobSpawnerBaseLogic.writeToNBT
-                    Tile::Spawner { mob, delay, cfg } => (
-                        "MobSpawner",
-                        vec![
-                            ("EntityId", Nbt::String(mob.clone())),
-                            ("Delay", Nbt::Short(*delay as i16)),
-                            ("MinSpawnDelay", Nbt::Short(cfg[0] as i16)),
-                            ("MaxSpawnDelay", Nbt::Short(cfg[1] as i16)),
-                            ("SpawnCount", Nbt::Short(cfg[2] as i16)),
-                            ("MaxNearbyEntities", Nbt::Short(cfg[3] as i16)),
-                            ("RequiredPlayerRange", Nbt::Short(cfg[4] as i16)),
-                            ("SpawnRange", Nbt::Short(cfg[5] as i16)),
-                        ],
-                    ),
+                    Tile::Spawner { mob, delay, cfg } => ("MobSpawner", spawner_nbt(mob, *delay, cfg)),
                     // CommandBlockLogic.writeDataToNBT
                     Tile::CommandBlock {
                         command,
@@ -3391,31 +3421,8 @@ impl Play {
             }
             // MobSpawnerBaseLogic.readFromNBT
             "MobSpawner" => {
-                let mut cfg = crate::play::SPAWNER_DEFAULTS;
-                let short = |k: &str| t.int(k).map(|v| v as i16 as i32);
-                if let (Some(a), Some(b), Some(c)) =
-                    (short("MinSpawnDelay"), short("MaxSpawnDelay"), short("SpawnCount"))
-                {
-                    cfg[0] = a;
-                    cfg[1] = b;
-                    cfg[2] = c;
-                }
-                if let (Some(a), Some(b)) = (short("MaxNearbyEntities"), short("RequiredPlayerRange")) {
-                    cfg[3] = a;
-                    cfg[4] = b;
-                }
-                if let Some(a) = short("SpawnRange") {
-                    cfg[5] = a;
-                }
-                let mut mob = t.string("EntityId").unwrap_or("Pig").to_string();
-                if mob == "Minecart" {
-                    mob = "MinecartRideable".into();
-                }
-                Tile::Spawner {
-                    mob,
-                    delay: short("Delay").unwrap_or(0),
-                    cfg,
-                }
+                let (mob, delay, cfg) = spawner_from_nbt(t);
+                Tile::Spawner { mob, delay, cfg }
             }
             // TileEntitySign.readFromNBT: at most 15 characters a line
             "Sign" => {

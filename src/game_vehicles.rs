@@ -175,6 +175,11 @@ impl Game {
                     // EntityMinecartTNT.ignite on the client
                     c.fuse = 80;
                 }
+                if s == 1 && c.kind == crate::entity::minecart::CartKind::Spawner {
+                    // MobSpawnerBaseLogic.setDelayToMin: the client's own
+                    // logic keeps the default minSpawnDelay
+                    c.spawn_delay = 200;
+                }
             }
         }
     }
@@ -275,6 +280,28 @@ impl Game {
                     Vehicle::Cart(c) => {
                         let mut out = Vec::new();
                         c.tick(&mut world, true, rider, &others, &mut fx, &mut out);
+                        if c.kind == crate::entity::minecart::CartKind::Spawner && !c.e.dead {
+                            // MobSpawnerBaseLogic.updateSpawner on the client
+                            let q = c.e.pos;
+                            let b = [q[0].floor(), q[1].floor(), q[2].floor()];
+                            let eye = [self.player.pos[0], self.player.pos[1] + 1.62, self.player.pos[2]];
+                            let d = [eye[0] - (b[0] + 0.5), eye[1] - (b[1] + 0.5), eye[2] - (b[2] + 0.5)];
+                            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 256.0 {
+                                let p = [
+                                    b[0] + self.rng.next_float() as f64,
+                                    b[1] + self.rng.next_float() as f64,
+                                    b[2] + self.rng.next_float() as f64,
+                                ];
+                                self.particles.smoke(p, [0.0; 3], false);
+                                self.particles.flame(p, [0.0; 3]);
+                                if c.spawn_delay > 0 {
+                                    c.spawn_delay -= 1;
+                                }
+                                c.spawn_prev_rot = c.spawn_rot;
+                                c.spawn_rot =
+                                    (c.spawn_rot + (1000.0f32 / (c.spawn_delay as f32 + 200.0)) as f64) % 360.0;
+                            }
+                        }
                     }
                     // EntityHanging.onUpdate: the surface check is server-only
                     Vehicle::Hang(_) => {}
@@ -345,7 +372,13 @@ impl Game {
     }
 
     /// `RenderBoat` and `RenderMinecart` for every vehicle.
-    pub(super) fn draw_boats(&self, out: &mut Vec<Vertex>, eye: [f64; 3], partial: f32) {
+    pub(super) fn draw_boats(
+        &self,
+        out: &mut Vec<Vertex>,
+        translucent: &mut Vec<Vertex>,
+        eye: [f64; 3],
+        partial: f32,
+    ) {
         let boat_tex = self.atlas.mob_tex("boat");
         let cart_tex = self.atlas.mob_tex("minecart");
         let sub = super::client_skylight_subtracted();
@@ -419,7 +452,7 @@ impl Game {
                     let brightness = self.light_table[((sky - sub).max(blk)).clamp(0, 15) as usize];
                     let pitch = e.prev_pitch + (e.pitch - e.prev_pitch) * partial;
                     let atlas = &self.atlas;
-                    crate::render::vehicles::minecart(
+                    let block_mat = crate::render::vehicles::minecart(
                         out,
                         t,
                         &self.world,
@@ -436,6 +469,39 @@ impl Game {
                             )
                         },
                     );
+                    // RenderMinecartMobSpawner: the client's logic never
+                    // learns the mob, so the cage shows its default pig
+                    if let Some(bm) = block_mat.filter(|_| {
+                        m.kind == crate::entity::minecart::CartKind::Spawner
+                            && m.display_tile().0 == crate::block::MOB_SPAWNER
+                    }) {
+                        use crate::render::{mul, rot_x, rot_y, translate};
+                        let pig = crate::sim::mob_view(&crate::entity::mob::Mob::new(
+                            0,
+                            crate::entity::mob::Kind::Pig,
+                            [0.0; 3],
+                            0.0,
+                            0,
+                        ));
+                        let rot = m.spawn_prev_rot + (m.spawn_rot - m.spawn_prev_rot) * partial as f64;
+                        let mut mat = mul(&bm, &translate(0.0, 0.4, 0.0));
+                        mat = mul(&mat, &rot_y(rot as f32 * 10.0));
+                        mat = mul(&mat, &rot_x(-30.0));
+                        mat = mul(&mat, &translate(0.0, -0.4, 0.0));
+                        mat = mul(&mat, &crate::render::entities::scale(0.4375, 0.4375, 0.4375));
+                        crate::render::model::mob_in(
+                            out,
+                            translucent,
+                            &|n| atlas.mob_tex(n),
+                            &|o, id, meta, mt, l| crate::render::entities::block_model(o, atlas, id, meta, mt, l),
+                            &|o, st, mt, l| crate::render::entities::render_item(o, atlas, st, mt, l),
+                            &pig,
+                            rel,
+                            &mat,
+                            partial,
+                            light,
+                        );
+                    }
                 }
             }
         }

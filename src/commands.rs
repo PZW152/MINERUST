@@ -2407,6 +2407,56 @@ mod tests {
     /// runs down only while the player is within 16, then (as nothing can
     /// stand in solid stone) it waits on.
     #[test]
+    fn spawner_cart_counts_down_and_resets() {
+        use crate::entity::vehicle::Vehicle;
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        for _ in 0..20 {
+            sim.step(&[], &mut Vec::new());
+        }
+        let p = sim.play.player.0;
+        let c = format!(
+            "/summon MinecartSpawner {} {} {} {{EntityId:Zombie,Delay:6,MinSpawnDelay:50,MaxSpawnDelay:60,SpawnCount:4}}",
+            p[0] + 2.0,
+            p[1],
+            p[2]
+        );
+        assert_eq!(run(&mut sim, &c)[0].key, "commands.summon.success");
+        let cart = |sim: &Sim| {
+            sim.play.vehicles.iter().find_map(|t| match &t.v {
+                Vehicle::Cart(c) if c.kind == crate::entity::minecart::CartKind::Spawner => {
+                    Some((c.id, c.spawn_mob.clone(), c.spawn_delay, c.spawn_cfg))
+                }
+                _ => None,
+            })
+        };
+        let (id, mob, d0, cf) = cart(&sim).expect("no spawner cart");
+        assert_eq!((mob.as_str(), cf[0], cf[1]), ("Zombie", 50, 60));
+        assert!(d0 <= 6);
+        let mut ev = Vec::new();
+        for _ in 0..12 {
+            sim.step(&[], &mut ev);
+        }
+        // the delay ran out: a spawn attempt, then a new delay and the
+        // cart's entity status 1 when anything spawned or too many were near
+        let d = cart(&sim).unwrap().2;
+        assert!(d >= 30 || d == 0 || d < 6, "{d}");
+        let reset = ev.iter().any(|e| matches!(e, Event::VehicleStatus(v) if v.contains(&(id, 1))));
+        assert_eq!(reset, d > 6);
+        // written and read back
+        let t = sim.play.vehicles.iter().find(|t| t.v.id() == id).unwrap().to_nbt(0);
+        assert_eq!(t.string("EntityId"), Some("Zombie"));
+        assert_eq!(t.int("MinSpawnDelay"), Some(50));
+    }
+
+    #[test]
     fn spawner_from_setblock_counts_down() {
         use crate::play::Tile;
         let cfg = SimConfig {

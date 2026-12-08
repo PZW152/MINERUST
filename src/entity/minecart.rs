@@ -212,6 +212,13 @@ pub struct Minecart {
     pub cmd_output: Option<String>,
     pub cmd_track: bool,
     rail_cooldown: i32,
+    // EntityMinecartMobSpawner: its MobSpawnerBaseLogic (mobID, spawnDelay,
+    // the settings, and the client's mobRotation / prevMobRotation)
+    pub spawn_mob: String,
+    pub spawn_delay: i32,
+    pub spawn_cfg: [i32; 6],
+    pub spawn_rot: f64,
+    pub spawn_prev_rot: f64,
 }
 
 pub const WIDTH: f32 = 0.98;
@@ -255,6 +262,11 @@ impl Minecart {
             cmd_track: true,
             rail_cooldown: 0,
             transfer: -1,
+            spawn_mob: "Pig".into(),
+            spawn_delay: 20,
+            spawn_cfg: crate::play::SPAWNER_DEFAULTS,
+            spawn_rot: 0.0,
+            spawn_prev_rot: 0.0,
         }
     }
 

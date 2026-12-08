@@ -338,6 +338,9 @@ impl Tracked {
                         v.push(("Fuel", Nbt::Short(c.fuel as i16)));
                     }
                     CartKind::Tnt => v.push(("TNTFuse", Nbt::Int(c.fuse))),
+                    CartKind::Spawner => {
+                        v.extend(crate::play::spawner_nbt(&c.spawn_mob, c.spawn_delay, &c.spawn_cfg))
+                    }
                     // CommandBlockLogic.writeDataToNBT
                     CartKind::Command => {
                         v.push(("Command", Nbt::String(c.command.clone())));
@@ -426,6 +429,9 @@ impl Tracked {
                     if let Some(fz) = t.int("TNTFuse") {
                         c.fuse = fz as i32;
                     }
+                }
+                CartKind::Spawner => {
+                    (c.spawn_mob, c.spawn_delay, c.spawn_cfg) = crate::play::spawner_from_nbt(t);
                 }
                 CartKind::Command => {
                     c.command = t.string("Command").unwrap_or_default().to_string();

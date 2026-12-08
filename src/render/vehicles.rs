@@ -129,7 +129,7 @@ pub fn minecart(
     partial: f32,
     light: [u8; 4],
     block: &dyn Fn(&mut Vec<Vertex>, u8, u8, &super::Mat4, [u8; 4]),
-) {
+) -> Option<super::Mat4> {
     use crate::entity::minecart::{get_pos, get_pos_offset};
     let mut k = (c.id as i64).wrapping_mul(493286711);
     k = k
@@ -176,11 +176,13 @@ pub fn minecart(
         );
     }
     let (tile, data, offset) = c.display_tile();
+    let mut block_mat = None;
     // getRenderType() != -1
     if crate::block::info(tile).shape != crate::block::Shape::None {
         let s = 0.75f32;
         let mut bm = mul(&m, &scale(s, s, s));
         bm = mul(&bm, &translate(0.0, offset as f32 / 16.0, 0.0));
+        block_mat = Some(bm);
         // renderBlockAsItem draws the block centred on the origin
         bm = mul(&bm, &translate(-0.5, -0.5, -0.5));
         block(out, tile, data as u8, &bm, light);
@@ -195,6 +197,7 @@ pub fn minecart(
     for p in minecart_sides() {
         render(&mut d, &m, &p);
     }
+    block_mat
 }
 
 /// `RenderXPOrb.doRender`: a camera-facing quad from the 4x4 sheet, its

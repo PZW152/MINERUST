@@ -6852,7 +6852,7 @@ impl Game {
                 self.atlas.mob_tex("explosion"),
             );
         }
-        self.draw_boats(&mut dynamic, eye, partial);
+        self.draw_boats(&mut dynamic, &mut translucent, eye, partial);
         self.draw_chests(&mut dynamic, eye, partial);
         self.draw_signs(&mut dynamic, eye);
         // TileEntitySkullRenderer

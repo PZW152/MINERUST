@@ -2191,6 +2191,58 @@ impl Sim {
             let Some(Tile::Spawner { mob, delay, cfg }) = self.play.tiles.get(&p).cloned() else {
                 continue;
             };
+            let delay = self.update_spawner(p, &mob, delay, cfg, None, events);
+            if let Some(Tile::Spawner { delay: d, .. }) = self.play.tiles.get_mut(&p) {
+                *d = delay;
+            }
+        }
+        // EntityMinecartMobSpawner.onUpdate: the same logic at the cart's
+        // block (getSpawnerX = floor(posX) ...), its events sent as the
+        // cart's entity status
+        for i in 0..self.play.vehicles.len() {
+            let (id, p, mob, delay, cfg) = match &self.play.vehicles[i].v {
+                crate::entity::vehicle::Vehicle::Cart(c)
+                    if c.kind == crate::entity::minecart::CartKind::Spawner && !c.e.dead =>
+                {
+                    let q = c.e.pos;
+                    (
+                        c.id,
+                        [q[0].floor() as i32, q[1].floor() as i32, q[2].floor() as i32],
+                        c.spawn_mob.clone(),
+                        c.spawn_delay,
+                        c.spawn_cfg,
+                    )
+                }
+                _ => continue,
+            };
+            let delay = self.update_spawner(p, &mob, delay, cfg, Some(id), events);
+            if let Some(crate::entity::vehicle::Vehicle::Cart(c)) =
+                self.play.vehicles.get_mut(i).map(|t| &mut t.v)
+            {
+                c.spawn_delay = delay;
+            }
+        }
+    }
+
+    /// `MobSpawnerBaseLogic.updateSpawner` on the server for a spawner at
+    /// `p`; returns the new `spawnDelay`. `broadcastEvent(1)` is the block
+    /// event, or the cart's entity status.
+    fn update_spawner(
+        &mut self,
+        p: [i32; 3],
+        mob: &str,
+        delay: i32,
+        cfg: [i32; 6],
+        cart: Option<u32>,
+        events: &mut Vec<Event>,
+    ) -> i32 {
+        use crate::entity::mob::Kind;
+        let feet = self.play.player.0;
+        let reset_event = |events: &mut Vec<Event>| match cart {
+            Some(id) => events.push(Event::VehicleStatus(vec![(id, 1)])),
+            None => events.push(Event::SpawnerEvent(p, 1, 0)),
+        };
+        {
             let [min, max, count, max_near, range, spread] = cfg;
             // isActivated: getClosestPlayer(centre, range)
             let d = [
@@ -2200,14 +2252,14 @@ impl Sim {
             ];
             let r = range as f64;
             if self.splayer.dead || d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= r * r {
-                continue;
+                return delay;
             }
             let mut rnd = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
             let mut delay = delay;
             let reset = |rnd: &mut JavaRandom| if max <= min { min } else { min + rnd.next_int_n(max - min) };
             if delay == -1 {
                 delay = reset(&mut rnd);
-                events.push(Event::SpawnerEvent(p, 1, 0));
+                reset_event(events);
             }
             if delay > 0 {
                 delay -= 1;
@@ -2215,7 +2267,7 @@ impl Sim {
                 let mut spawned = false;
                 let mut stop = false;
                 // EntityList.createEntityByName: only mobs here
-                if let Some(kind) = Kind::from_id(&mob) {
+                if let Some(kind) = Kind::from_id(mob) {
                     for _ in 0..count {
                         // getEntitiesWithinAABB(class, box.expand(range * 2, 4, range * 2))
                         let e = (spread * 2) as f64;
@@ -2244,7 +2296,7 @@ impl Sim {
                             .count() as i32;
                         if n >= max_near {
                             delay = reset(&mut rnd);
-                            events.push(Event::SpawnerEvent(p, 1, 0));
+                            reset_event(events);
                             stop = true;
                             break;
                         }
@@ -2267,13 +2319,11 @@ impl Sim {
                 }
                 if spawned && !stop {
                     delay = reset(&mut rnd);
-                    events.push(Event::SpawnerEvent(p, 1, 0));
+                    reset_event(events);
                 }
             }
             self.world.rand = rnd;
-            if let Some(Tile::Spawner { delay: d, .. }) = self.play.tiles.get_mut(&p) {
-                *d = delay;
-            }
+            delay
         }
     }
 
