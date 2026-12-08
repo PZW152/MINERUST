@@ -89,7 +89,7 @@ AI：
       「Taking Inventory」。待做：一般統計尚缺 leaveGame、騎乘距離、殺玩家、用弓箭等間接方式的擊殺、創造模式與非放置類的使用次數、統計頁的欄位排序與圖示說明；成就畫面的滾輪縮放（`GuiAchievements` 已完成，縮放固定為 1）；`/achievement give` 只接受成就，不接受一般統計（`StatList.getOneShotStat`）
 - [ ] 資源包、使用統計（Snooper）、直播畫面
 - [ ] 告示牌的 `§k` 亂碼用自己的亂數，不是 `FontRenderer.fontRandom`；輸入法的候選窗位置（`set_ime_cursor_area`，原版由系統決定，需確認）
-- [ ] 指令：scoreboard、debug、publish；`/summon` 還不能造的實體（經驗球、箭與丟擲物、火焰彈、畫與展示框、拴繩結、終界水晶、巨人、煙火，`EntityList.createEntityFromNBT` 這些類別的 `readFromNBT` 還沒接上）；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
+- [ ] 指令：scoreboard、debug、publish；`/summon` 還不能造的實體（拴繩結、巨人、終界之眼）；點燃的 TNT 還不存進區塊；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
 
 系統：
 - [ ] 多人與區域網路（協定 5）
@@ -108,6 +108,5 @@ AI：
 - [ ] 與原版截圖比對（`tools/shotcompare.py`）找到、還沒查原因的差異：
   - F3 的 `C:` 行（`f3` 場景）：同一位置原版 649/4624、F 924、E 3051，這裡 515、F 970、E 3139。先對照
     `RenderGlobal.markRenderersForNewPosition` 的渲染區塊格位置（原版不是以相機所在區塊為中心），再看哪些區塊算空的
-- [ ] F3+B 的碰撞箱：經驗球、畫、展示框、火焰彈、丟擲物還沒有
 - [ ] 伺服器送給客戶端的範圍（F3 對照找到）：渲染距離 8 時原版客戶端有 289 個區塊（`PlayerManager`，17×17），這裡 441 個
       （`Sim` 的 `spiral(v + 2)`）；`EntityTracker` 的追蹤距離已用在所有實體（魚鉤還沒有）

@@ -7538,6 +7538,22 @@ impl Game {
                 let e = c.v.e();
                 list.push((e.prev, e.pos, cp, e.width, e.height));
             }
+            for &(pos, prev, kind, _) in &self.fireballs {
+                // EntityLargeFireball 1, EntitySmallFireball and
+                // EntityWitherSkull 0.3125, EntityEnderEye 0.25
+                let w = match kind {
+                    0 => 1.0,
+                    2 => 0.25,
+                    _ => 0.3125,
+                };
+                list.push((prev, pos, sp, w, w));
+            }
+            for &(pos, prev, _, _) in &self.throwables {
+                list.push((prev, pos, sp, 0.25, 0.25));
+            }
+            if let Some((pos, prev)) = self.fish_hook {
+                list.push((prev, pos, sp, 0.25, 0.25));
+            }
             for (prev, pos, t, w, h) in list {
                 let r = |i: usize| (prev[i] + (pos[i] - prev[i]) * t - eye[i]) as f32;
                 let (x, y, z) = (r(0), r(1), r(2));

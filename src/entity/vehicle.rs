@@ -359,7 +359,6 @@ impl Tracked {
 
     /// `EntityList.createEntityFromNBT` for the vehicles.
     pub fn from_nbt(t: &crate::world::anvil::Nbt, id: u32, seed: i64) -> Option<Tracked> {
-        use crate::world::anvil::Nbt;
         let name = t.string("id")?;
         // shouldSetPosAfterLoading: false, the tile places it
         if name == "Painting" || name == "ItemFrame" {
@@ -384,39 +383,7 @@ impl Tracked {
         } else {
             Vehicle::Cart(Minecart::new(id, CartKind::from_entity_id(name)?, seed))
         };
-        let d = |l: &[Nbt], i: usize| match l.get(i) {
-            Some(Nbt::Double(v)) => *v,
-            _ => 0.0,
-        };
-        let f = |l: &[Nbt], i: usize| match l.get(i) {
-            Some(Nbt::Float(v)) => *v,
-            _ => 0.0,
-        };
-        {
-            let e = v.e_mut();
-            let pos = t.list("Pos");
-            let mo = t.list("Motion");
-            let rot = t.list("Rotation");
-            e.motion = [d(mo, 0), d(mo, 1), d(mo, 2)];
-            for m in &mut e.motion {
-                if m.abs() > 10.0 {
-                    *m = 0.0;
-                }
-            }
-            let p = [d(pos, 0), d(pos, 1), d(pos, 2)];
-            e.prev = p;
-            e.last_tick = p;
-            e.yaw = f(rot, 0);
-            e.pitch = f(rot, 1);
-            e.prev_yaw = e.yaw;
-            e.prev_pitch = e.pitch;
-            e.fall_distance = t.float("FallDistance").unwrap_or(0.0) as f32;
-            e.fire = t.int("Fire").unwrap_or(0) as i32;
-            e.on_ground = t.int("OnGround").unwrap_or(0) != 0;
-            e.set_position(p[0], p[1], p[2]);
-            e.yaw %= 360.0;
-            e.pitch %= 360.0;
-        }
+        v.e_mut().read_nbt(t);
         if let Vehicle::Cart(c) = &mut v {
             if t.int("CustomDisplayTile").unwrap_or(0) != 0 {
                 c.display = Some((

@@ -3413,6 +3413,46 @@ impl Mobs {
 
     /// `new EntityTNTPrimed(world)` and `readEntityFromNBT`: motion and
     /// fuse from the tag (no fuse is 0: it goes off at once).
+    /// Arrows, throwables and fireballs of one chunk, in NBT.
+    pub fn projectiles_nbt(&self, cx: i32, cz: i32, dim: i32) -> Vec<crate::world::anvil::Nbt> {
+        let here = |p: [f64; 3]| (p[0].floor() as i32) >> 4 == cx && (p[2].floor() as i32) >> 4 == cz;
+        let mut out: Vec<crate::world::anvil::Nbt> = Vec::new();
+        out.extend(self.arrows.iter().filter(|a| here(a.e.pos)).map(|a| a.to_nbt(dim)));
+        out.extend(self.throwables.iter().filter(|t| here(t.e.pos)).filter_map(|t| t.to_nbt(dim)));
+        out.extend(self.fireballs.iter().filter(|f| here(f.pos)).map(|f| f.to_nbt(dim)));
+        out
+    }
+
+    /// `EntityList.createEntityFromNBT` for arrows, throwables and
+    /// fireballs: `Some(alive)` when `t` is one of them.
+    pub fn projectile_from_nbt(&mut self, t: &crate::world::anvil::Nbt) -> Option<bool> {
+        match t.string("id")? {
+            "Arrow" => {
+                let id = self.rand.next_int() as u32;
+                self.arrows.push(Arrow::from_nbt(id, t));
+                Some(true)
+            }
+            "Snowball" | "ThrownEnderpearl" | "ThrownExpBottle" | "ThrownPotion" => {
+                let id = self.rand.next_int() as u32;
+                match super::throwable::Throwable::from_nbt(id, t) {
+                    Some(x) => {
+                        self.throwables.push(x);
+                        Some(true)
+                    }
+                    None => Some(false),
+                }
+            }
+            "Fireball" | "SmallFireball" | "WitherSkull" => match nether::Fireball::from_nbt(t) {
+                Some(f) => {
+                    self.fireballs.push(f);
+                    Some(true)
+                }
+                None => Some(false),
+            },
+            _ => None,
+        }
+    }
+
     pub fn tnt_from_nbt(&mut self, t: &crate::world::anvil::Nbt, pos: [f64; 3]) {
         use crate::world::anvil::Nbt;
         let m = t.list("Motion");
@@ -4107,10 +4147,10 @@ impl Mobs {
                         }
                     }
                     if !f.small {
-                        // EntityLargeFireball: newExplosion(null, ..., 1, true, mobGriefing)
+                        // EntityLargeFireball: newExplosion(null, ..., power, true, mobGriefing)
                         explosions.push(crate::world::explosion::Request {
                             pos: at,
-                            size: 1.0,
+                            size: f.power as f32,
                             flaming: true,
                             smoking: crate::gamerules::bool("mobGriefing"),
                             exploder: crate::world::explosion::Exploder::None,

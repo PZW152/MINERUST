@@ -1361,6 +1361,8 @@ impl Sim {
                 self.mobs.tnt_from_nbt(&t, p);
                 Some(Summoned::Other)
             }
+            // spawned even when set dead while reading (gone next tick)
+            _ if self.mobs.projectile_from_nbt(&t).is_some() => Some(Summoned::Other),
             _ if self.play.vehicle_from_nbt(&t) => Some(Summoned::Other),
             _ => {
                 let id = self.mobs.from_nbt(&t)?;
@@ -1648,6 +1650,35 @@ mod tests {
         assert_eq!(run(&mut sim, "/summon Pig ~ ~ ~ {a:[1}")[0].key, "commands.summon.tagError");
         assert_eq!(run(&mut sim, "/summon MinecartRideable")[0].key, "commands.summon.success");
         assert_eq!(run(&mut sim, "/summon Item ~ ~ ~ {Item:{id:264,Count:3b}}")[0].key, "commands.summon.success");
+        // projectiles: read like a saved chunk's, then written back
+        let (na, nt, nf) = (sim.mobs.arrows.len(), sim.mobs.throwables.len(), sim.mobs.fireballs.len());
+        for c in [
+            "/summon Arrow ~ ~5 ~ {damage:7.5d,pickup:1b}",
+            "/summon Snowball ~ ~5 ~",
+            "/summon ThrownPotion ~ ~5 ~ {Potion:{id:373,Damage:16421s,Count:1b}}",
+            "/summon Fireball ~ ~5 ~ {direction:[0.0d,0.1d,0.0d],ExplosionPower:3}",
+            "/summon SmallFireball ~ ~5 ~",
+        ] {
+            assert_eq!(run(&mut sim, c)[0].key, "commands.summon.success", "{c}");
+        }
+        assert_eq!(sim.mobs.arrows.len(), na + 1);
+        assert_eq!(sim.mobs.throwables.len(), nt + 2);
+        // no "direction": set dead while reading
+        assert_eq!(sim.mobs.fireballs.len(), nf + 1);
+        let a = sim.mobs.arrows.last().unwrap();
+        assert_eq!((a.damage, a.pickup), (7.5, 1));
+        assert_eq!(sim.mobs.throwables.last().unwrap().kind, crate::entity::throwable::Kind::Potion(16421));
+        let f = sim.mobs.fireballs.last().unwrap();
+        assert_eq!(f.power, 3);
+        let p = sim.play.player.0;
+        let (cx, cz) = ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
+        let saved = sim.mobs.projectiles_nbt(cx, cz, 0);
+        let mut again = crate::entity::mob::Mobs::default();
+        for t in &saved {
+            assert_eq!(again.projectile_from_nbt(t), Some(true), "{t:?}");
+        }
+        assert_eq!(again.fireballs.last().unwrap().power, 3);
+        assert_eq!(again.arrows.last().unwrap().damage, 7.5);
         // enchant the held item
         let sel = sim.play.inv.selected;
         sim.play.inv.main = [None; 36];

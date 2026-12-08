@@ -21,6 +21,8 @@ pub struct Fireball {
     pub id: u32,
     /// `shootingEntity` is the player (it sent the ball back).
     pub by_player: bool,
+    /// `EntityLargeFireball.field_92057_e` (ExplosionPower)
+    pub power: i32,
 }
 
 /// Marks a fireball's id among the entity ids.
@@ -51,7 +53,80 @@ impl Fireball {
             wither: 0,
             id: 0,
             by_player: false,
+            power: 1,
         }
+    }
+
+    /// `EntityList` name
+    pub fn entity_name(&self) -> &'static str {
+        if self.wither > 0 {
+            "WitherSkull"
+        } else if self.small {
+            "SmallFireball"
+        } else {
+            "Fireball"
+        }
+    }
+
+    /// `EntityFireball.readFromNBT`: `None` without a "direction" (the
+    /// game sets it dead). The acceleration is not saved: a loaded ball
+    /// keeps its motion and slows down.
+    pub fn from_nbt(t: &crate::world::anvil::Nbt) -> Option<Fireball> {
+        use crate::world::anvil::Nbt;
+        let name = t.string("id")?;
+        let (small, wither) = match name {
+            "Fireball" => (false, 0),
+            "SmallFireball" => (true, 0),
+            "WitherSkull" => (false, 1),
+            _ => return None,
+        };
+        let d = |l: &[Nbt], i: usize| match l.get(i) {
+            Some(Nbt::Double(v)) => *v,
+            _ => 0.0,
+        };
+        let pos = t.list("Pos");
+        let p = [d(pos, 0), d(pos, 1), d(pos, 2)];
+        let dir = match t.get("direction") {
+            Some(Nbt::List(_, l)) => [d(l, 0), d(l, 1), d(l, 2)],
+            _ => return None,
+        };
+        let mut f = Fireball::at(p, [0.0; 3], small);
+        f.acc = [0.0; 3];
+        f.motion = dir;
+        f.wither = wither;
+        if let Some(n) = t.int("ExplosionPower") {
+            if !small && wither == 0 {
+                f.power = n as i32;
+            }
+        }
+        Some(f)
+    }
+
+    /// `EntityFireball.writeEntityToNBT` (and `ExplosionPower`)
+    pub fn to_nbt(&self, dim: i32) -> crate::world::anvil::Nbt {
+        use crate::world::anvil::{compound, list, Nbt};
+        let mut e = crate::entity::base::Ent::new(1.0, 1.0, 0);
+        e.pos = self.pos;
+        e.motion = self.motion;
+        let mut v = vec![("id", Nbt::String(self.entity_name().into()))];
+        v.extend(e.nbt_fields(dim, self.id));
+        v.push(("xTile", Nbt::Short(-1)));
+        v.push(("yTile", Nbt::Short(-1)));
+        v.push(("zTile", Nbt::Short(-1)));
+        v.push(("inTile", Nbt::Byte(0)));
+        v.push(("inGround", Nbt::Byte(0)));
+        v.push((
+            "direction",
+            list(vec![
+                Nbt::Double(self.motion[0]),
+                Nbt::Double(self.motion[1]),
+                Nbt::Double(self.motion[2]),
+            ]),
+        ));
+        if !self.small && self.wither == 0 {
+            v.push(("ExplosionPower", Nbt::Int(self.power)));
+        }
+        compound(v)
     }
 
     /// `EntityFireball.attackEntityFrom` by the player: it flies along the
@@ -96,6 +171,7 @@ impl Fireball {
             wither: 0,
             id: 0,
             by_player: false,
+            power: 1,
         }
     }
 }

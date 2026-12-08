@@ -197,6 +197,42 @@ impl Ent {
         self.set_position(self.pos[0], self.pos[1], self.pos[2]);
     }
 
+    /// `Entity.readFromNBT` before `readEntityFromNBT`: position, motion
+    /// (dropped past 10), rotation, fall distance, fire, ground.
+    pub fn read_nbt(&mut self, t: &crate::world::anvil::Nbt) {
+        use crate::world::anvil::Nbt;
+        let d = |l: &[Nbt], i: usize| match l.get(i) {
+            Some(Nbt::Double(v)) => *v,
+            _ => 0.0,
+        };
+        let f = |l: &[Nbt], i: usize| match l.get(i) {
+            Some(Nbt::Float(v)) => *v,
+            _ => 0.0,
+        };
+        let pos = t.list("Pos");
+        let mo = t.list("Motion");
+        let rot = t.list("Rotation");
+        self.motion = [d(mo, 0), d(mo, 1), d(mo, 2)];
+        for m in &mut self.motion {
+            if m.abs() > 10.0 {
+                *m = 0.0;
+            }
+        }
+        let p = [d(pos, 0), d(pos, 1), d(pos, 2)];
+        self.prev = p;
+        self.last_tick = p;
+        self.yaw = f(rot, 0);
+        self.pitch = f(rot, 1);
+        self.prev_yaw = self.yaw;
+        self.prev_pitch = self.pitch;
+        self.fall_distance = t.float("FallDistance").unwrap_or(0.0) as f32;
+        self.fire = t.int("Fire").unwrap_or(0) as i32;
+        self.on_ground = t.int("OnGround").unwrap_or(0) != 0;
+        self.set_position(p[0], p[1], p[2]);
+        self.yaw %= 360.0;
+        self.pitch %= 360.0;
+    }
+
     /// `Entity.writeToNBT` before `writeEntityToNBT`. The UUID is derived
     /// from the entity id.
     pub fn nbt_fields(&self, dim: i32, id: u32) -> Vec<(&'static str, crate::world::anvil::Nbt)> {

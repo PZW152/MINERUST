@@ -2981,6 +2981,7 @@ impl Sim {
         entities.extend(play.items_nbt(cx, cz, dim));
         entities.extend(play.falling_nbt(cx, cz, dim));
         entities.extend(play.vehicles_nbt(cx, cz, dim));
+        entities.extend(mobs.projectiles_nbt(cx, cz, dim));
         (tiles, entities)
     }
 
@@ -3273,6 +3274,7 @@ impl Sim {
                     self.play.item_from_nbt(e, &mut rnd);
                 } else if e.string("id") == Some("FallingSand") {
                     self.play.falling_from_nbt(e);
+                } else if self.mobs.projectile_from_nbt(e).is_some() {
                 } else if !self.play.vehicle_from_nbt(e) {
                     let _ = self.mobs.from_nbt_with_mounts(e);
                 }
@@ -4269,6 +4271,12 @@ impl Sim {
         }
         DONE.store(true, std::sync::atomic::Ordering::Relaxed);
         SETUP_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+        // --command: chat lines typed once the world is up
+        if let Ok(list) = std::env::var("MINERUST_COMMANDS") {
+            for c in list.split(";;").filter(|c| !c.is_empty()) {
+                self.chat_message(c);
+            }
+        }
         // CommandEffect: id, seconds (30), amplifier (0)
         if let Ok(list) = std::env::var("MINERUST_EFFECT") {
             for e in list.split(',') {

@@ -711,6 +711,14 @@ fn parse_args() -> Options {
                 std::env::set_var("MINERUST_HANG", &args[i + 1]);
                 i += 1;
             }
+            // a chat line (command) to send once the world is up; repeatable
+            "--command" if i + 1 < args.len() => {
+                let mut v = std::env::var("MINERUST_COMMANDS").unwrap_or_default();
+                v.push_str(&args[i + 1]);
+                v.push_str(";;");
+                std::env::set_var("MINERUST_COMMANDS", v);
+                i += 1;
+            }
             "--summon" if i + 1 < args.len() => {
                 std::env::set_var("MINERUST_SUMMON", &args[i + 1]);
                 i += 1;

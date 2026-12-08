@@ -113,6 +113,71 @@ impl Throwable {
         t
     }
 
+    /// `EntityList` name of the ones that are saved (`EntityEgg` is not
+    /// registered).
+    pub fn entity_name(&self) -> Option<&'static str> {
+        Some(match self.kind {
+            Kind::Snowball => "Snowball",
+            Kind::EnderPearl => "ThrownEnderpearl",
+            Kind::Potion(_) => "ThrownPotion",
+            Kind::ExpBottle => "ThrownExpBottle",
+            Kind::Egg => return None,
+        })
+    }
+
+    /// `EntityThrowable.readEntityFromNBT` and `EntityPotion`'s; `None`
+    /// when the game would `setDead` it (a potion without one).
+    pub fn from_nbt(id: u32, t: &crate::world::anvil::Nbt) -> Option<Throwable> {
+        let kind = match t.string("id")? {
+            "Snowball" => Kind::Snowball,
+            "ThrownEnderpearl" => Kind::EnderPearl,
+            "ThrownExpBottle" => Kind::ExpBottle,
+            "ThrownPotion" => match t.get("Potion") {
+                Some(p @ crate::world::anvil::Nbt::Compound(_)) => {
+                    let s = crate::world::anvil::item_from_nbt(p)?;
+                    Kind::Potion(s.meta)
+                }
+                _ => Kind::Potion(t.int("potionValue").unwrap_or(0) as i32),
+            },
+            _ => return None,
+        };
+        let mut e = Ent::new(0.25, 0.25, super::item::entity_seed(id));
+        e.can_trigger_walking = false;
+        e.read_nbt(t);
+        let thrower = match t.string("ownerName") {
+            Some(n) if !n.is_empty() => Shooter::Player,
+            _ => Shooter::None,
+        };
+        Some(Throwable {
+            id,
+            e,
+            kind,
+            thrower,
+            ticks_in_air: 0,
+            shake: (t.int("shake").unwrap_or(0) & 255) as i32,
+        })
+    }
+
+    /// `EntityThrowable.writeEntityToNBT` (it never sticks in the ground)
+    pub fn to_nbt(&self, dim: i32) -> Option<crate::world::anvil::Nbt> {
+        use crate::world::anvil::{compound, Nbt};
+        let mut v = vec![("id", Nbt::String(self.entity_name()?.into()))];
+        v.extend(self.e.nbt_fields(dim, self.id));
+        v.push(("xTile", Nbt::Short(-1)));
+        v.push(("yTile", Nbt::Short(-1)));
+        v.push(("zTile", Nbt::Short(-1)));
+        v.push(("inTile", Nbt::Byte(0)));
+        v.push(("shake", Nbt::Byte(self.shake as i8)));
+        v.push(("inGround", Nbt::Byte(0)));
+        let owner = if self.thrower == Shooter::Player { "Player" } else { "" };
+        v.push(("ownerName", Nbt::String(owner.into())));
+        if let Kind::Potion(m) = self.kind {
+            let s = crate::item::Stack::new(373, m, 1);
+            v.push(("Potion", crate::world::anvil::item_nbt(None, &s)));
+        }
+        Some(compound(v))
+    }
+
     /// `new EntityXxx(world, x, y, z)` (dispensers): no thrower.
     pub fn at_pos(id: u32, kind: Kind, pos: [f64; 3]) -> Throwable {
         let mut e = Ent::new(0.25, 0.25, super::item::entity_seed(id));

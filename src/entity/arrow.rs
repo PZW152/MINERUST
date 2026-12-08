@@ -79,6 +79,46 @@ impl EntityArrow {
         }
     }
 
+    /// `EntityArrow.readFromNBT` (`new EntityArrow(world)` first).
+    pub fn from_nbt(id: u32, t: &crate::world::anvil::Nbt) -> EntityArrow {
+        let mut a = Self::blank(id);
+        a.e.read_nbt(t);
+        let g = |k: &str| t.int(k).unwrap_or(0);
+        a.tile = [g("xTile") as i16 as i32, g("yTile") as i16 as i32, g("zTile") as i16 as i32];
+        a.ticks_in_ground = g("life") as i16 as i32;
+        a.in_tile = (g("inTile") & 255) as u8;
+        a.in_data = (g("inData") & 255) as u8;
+        a.arrow_shake = (g("shake") & 255) as i32;
+        a.in_ground = g("inGround") as i8 == 1;
+        if let Some(d) = t.float("damage") {
+            a.damage = d;
+        }
+        if t.get("pickup").is_some() {
+            a.pickup = g("pickup") as i8 as i32;
+        } else if t.get("player").is_some() {
+            a.pickup = if g("player") != 0 { 1 } else { 0 };
+        }
+        a
+    }
+
+    /// `EntityArrow.writeToNBT`
+    pub fn to_nbt(&self, dim: i32) -> crate::world::anvil::Nbt {
+        use crate::world::anvil::{compound, Nbt};
+        let mut v = vec![("id", Nbt::String("Arrow".into()))];
+        v.extend(self.e.nbt_fields(dim, self.id));
+        v.push(("xTile", Nbt::Short(self.tile[0] as i16)));
+        v.push(("yTile", Nbt::Short(self.tile[1] as i16)));
+        v.push(("zTile", Nbt::Short(self.tile[2] as i16)));
+        v.push(("life", Nbt::Short(self.ticks_in_ground as i16)));
+        v.push(("inTile", Nbt::Byte(self.in_tile as i8)));
+        v.push(("inData", Nbt::Byte(self.in_data as i8)));
+        v.push(("shake", Nbt::Byte(self.arrow_shake as i8)));
+        v.push(("inGround", Nbt::Byte(self.in_ground as i8)));
+        v.push(("pickup", Nbt::Byte(self.pickup as i8)));
+        v.push(("damage", Nbt::Double(self.damage)));
+        compound(v)
+    }
+
     /// `new EntityArrow(world, x, y, z)` (dispensers): pickup allowed.
     pub fn at_pos(id: u32, pos: [f64; 3]) -> EntityArrow {
         let mut a = Self::blank(id);
