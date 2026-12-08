@@ -1546,7 +1546,56 @@ impl Sim {
             else {
                 continue;
             };
-            let line = command.strip_prefix('/').unwrap_or(&command).trim().to_string();
+            let (ok, output) = self.run_logic(p, &name, &command, track);
+            if let Some(crate::play::Tile::CommandBlock { success, last_output, .. }) =
+                self.play.tiles.get_mut(&p)
+            {
+                *success = ok as i32;
+                if output.is_some() {
+                    *last_output = output;
+                }
+            }
+            self.world.container_signal.insert(p, ok as i32);
+            self.world.notify_neighbours(p[0], p[1], p[2], crate::block::COMMAND_BLOCK);
+        }
+        // EntityMinecartCommandBlock: at the cart's feet (posY + 0.5)
+        for id in std::mem::take(&mut self.cart_commands_due) {
+            let found = self.play.vehicles.iter().find_map(|t| match &t.v {
+                crate::entity::vehicle::Vehicle::Cart(c) if c.id == id && !c.e.dead => Some((
+                    [
+                        c.e.pos[0].floor() as i32,
+                        (c.e.pos[1] + 0.5).floor() as i32,
+                        c.e.pos[2].floor() as i32,
+                    ],
+                    c.cmd_name.clone(),
+                    c.command.clone(),
+                    c.cmd_track,
+                )),
+                _ => None,
+            });
+            let Some((p, name, command, track)) = found else {
+                continue;
+            };
+            let (ok, output) = self.run_logic(p, &name, &command, track);
+            for t in &mut self.play.vehicles {
+                if let crate::entity::vehicle::Vehicle::Cart(c) = &mut t.v {
+                    if c.id == id {
+                        c.cmd_success = ok as i32;
+                        if output.is_some() {
+                            c.cmd_output = output.clone();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `CommandBlockLogic.trigger` as `name` at `p`: whether it worked and
+    /// the new last output (when tracked and something was said).
+    fn run_logic(&mut self, p: [i32; 3], name: &str, command: &str, track: bool) -> (bool, Option<String>) {
+        let name = name.to_string();
+        {
+            let line = command.strip_prefix('/').unwrap_or(command).trim().to_string();
             let mut out = Vec::new();
             self.cmd_sender = Some((p, name.clone()));
             let ok = !line.is_empty()
@@ -1572,20 +1621,12 @@ impl Sim {
                 }
             }
             let lang = crate::lang::shared();
-            if let Some(crate::play::Tile::CommandBlock { success, last_output, .. }) =
-                self.play.tiles.get_mut(&p)
-            {
-                *success = ok as i32;
-                if track {
-                    if let Some(m) = out.last() {
-                        // "[HH:mm:ss] " and the message, as chat JSON
-                        let t = format!("[{}] {}", clock(), m.text(&lang));
-                        *last_output = Some(json_text(&t));
-                    }
-                }
-            }
-            self.world.container_signal.insert(p, ok as i32);
-            self.world.notify_neighbours(p[0], p[1], p[2], crate::block::COMMAND_BLOCK);
+            let output = match out.last() {
+                // "[HH:mm:ss] " and the message, as chat JSON
+                Some(m) if track => Some(json_text(&format!("[{}] {}", clock(), m.text(&lang)))),
+                _ => None,
+            };
+            (ok, output)
         }
     }
 
@@ -2275,7 +2316,13 @@ mod tests {
         let b = [p[0].floor() as i32 + 3, p[1].floor() as i32 + 1, p[2].floor() as i32];
         sim.world.set_block(b[0], b[1], b[2], crate::block::COMMAND_BLOCK, 0, 3);
         sim.play.tiles.insert(b, Tile::command_block());
-        sim.step(&[Command::SetCommandBlock(b, "/scoreboard objectives add n dummy".into())], &mut Vec::new());
+        sim.step(
+            &[Command::SetCommandBlock(
+                crate::sim::CmdTarget::Block(b),
+                "/scoreboard objectives add n dummy".into(),
+            )],
+            &mut Vec::new(),
+        );
         let mut chat = Vec::new();
         let mut ev = Vec::new();
         sim.world.set_block(b[0], b[1] + 1, b[2], crate::block::REDSTONE_BLOCK, 0, 3);
@@ -2304,7 +2351,7 @@ mod tests {
         assert!(matches!(sim.play.tiles.get(&b), Some(Tile::CommandBlock { success: 1, .. })));
         // a survival player may not change it
         sim.play.mode = GameMode::Survival;
-        sim.step(&[Command::SetCommandBlock(b, "/say no".into())], &mut Vec::new());
+        sim.step(&[Command::SetCommandBlock(crate::sim::CmdTarget::Block(b), "/say no".into())], &mut Vec::new());
         assert!(matches!(sim.play.tiles.get(&b), Some(Tile::CommandBlock { command, .. }) if command.contains("objectives")));
     }
 

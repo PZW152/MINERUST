@@ -30,6 +30,15 @@ mod bed;
 #[path = "commands.rs"]
 pub mod commands;
 pub use commands::PLAYER_NAME;
+
+/// What a `GuiCommandBlock` edits: a command block or a command block
+/// minecart (`getCommandBlockType` 0 and 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmdTarget {
+    Block([i32; 3]),
+    Cart(u32),
+}
+
 #[path = "sim_dispense.rs"]
 mod dispense;
 #[path = "sim_fishing.rs"]
@@ -97,7 +106,7 @@ pub enum Command {
     /// `C17PacketCustomPayload` `MC|ItemName` (the anvil's text field)
     RenameItem(String),
     /// `MC|AdvCdm`: a command block's new command
-    SetCommandBlock([i32; 3], String),
+    SetCommandBlock(CmdTarget, String),
     /// `MC|TrSel`: the offer chosen in the merchant window
     MerchantSelect(usize),
     /// `MC|Beacon`: the chosen primary and secondary powers.
@@ -197,7 +206,7 @@ pub enum Event {
     OpenSign([i32; 3]),
     /// `GuiCommandBlock` for a command block: its command and last output
     /// (chat JSON).
-    OpenCommandBlock([i32; 3], String, Option<String>),
+    OpenCommandBlock(CmdTarget, String, Option<String>),
     /// `S33PacketUpdateSign`
     SignText([i32; 3], [String; 4]),
     /// `S02PacketChat`
@@ -688,6 +697,10 @@ pub struct Sim {
     combined_health: f32,
     /// Command blocks whose scheduled tick came, run once `play` is back.
     command_blocks_due: Vec<[i32; 3]>,
+    /// Command block minecarts that passed a powered activator rail, and
+    /// one the player right-clicked.
+    pub(crate) cart_commands_due: Vec<u32>,
+    pub(crate) open_command_cart: Option<u32>,
     /// The command block running a command (`ICommandSender`): its
     /// position and name.
     pub(crate) cmd_sender: Option<([i32; 3], String)>,
@@ -945,6 +958,8 @@ impl Sim {
                 .unwrap_or_default(),
             combined_health: -1.0e8,
             command_blocks_due: Vec::new(),
+            cart_commands_due: Vec::new(),
+            open_command_cart: None,
             cmd_sender: None,
             sidebar_sent: None,
             list_sent: None,
@@ -1600,18 +1615,30 @@ impl Sim {
                     self.play.xp_level = p.xp_level;
                 }
             }
-            Command::SetCommandBlock(p, ref cmd) => {
+            Command::SetCommandBlock(target, ref cmd) => {
                 // NetHandlerPlayServer: only a creative operator may
                 if self.play.mode != GameMode::Creative {
                     self.chat_out.push(crate::chat::ChatMsg::tr("advMode.notAllowed", vec![]));
-                } else if let Some(crate::play::Tile::CommandBlock { command, .. }) =
-                    self.play.tiles.get_mut(&p)
-                {
-                    *command = cmd.clone();
-                    self.chat_out.push(crate::chat::ChatMsg::tr(
-                        "advMode.setCommand.success",
-                        vec![cmd.clone()],
-                    ));
+                } else {
+                    let slot = match target {
+                        CmdTarget::Block(p) => match self.play.tiles.get_mut(&p) {
+                            Some(crate::play::Tile::CommandBlock { command, .. }) => Some(command),
+                            _ => None,
+                        },
+                        CmdTarget::Cart(id) => self.play.vehicles.iter_mut().find_map(|t| match &mut t.v {
+                            crate::entity::vehicle::Vehicle::Cart(c) if c.id == id && !c.e.dead => {
+                                Some(&mut c.command)
+                            }
+                            _ => None,
+                        }),
+                    };
+                    if let Some(command) = slot {
+                        *command = cmd.clone();
+                        self.chat_out.push(crate::chat::ChatMsg::tr(
+                            "advMode.setCommand.success",
+                            vec![cmd.clone()],
+                        ));
+                    }
                 }
             }
             Command::RenameItem(ref n) => {
@@ -2586,6 +2613,13 @@ impl Sim {
                     arrow: false,
                     collides: true,
                     inventory: match &b.v {
+                        // BlockRailDetector.getComparatorInputOverride: a
+                        // command block cart's success count
+                        crate::entity::vehicle::Vehicle::Cart(c)
+                            if c.kind == crate::entity::minecart::CartKind::Command =>
+                        {
+                            Some(c.cmd_success)
+                        }
                         crate::entity::vehicle::Vehicle::Cart(c)
                             if matches!(
                                 c.kind,
@@ -2763,7 +2797,24 @@ impl Sim {
             if let Some(crate::play::Tile::CommandBlock { command, last_output, .. }) =
                 self.play.tiles.get(&p)
             {
-                events.push(Event::OpenCommandBlock(p, command.clone(), last_output.clone()));
+                events.push(Event::OpenCommandBlock(
+                    CmdTarget::Block(p),
+                    command.clone(),
+                    last_output.clone(),
+                ));
+            }
+        }
+        if let Some(id) = self.open_command_cart.take() {
+            for t in &self.play.vehicles {
+                if let crate::entity::vehicle::Vehicle::Cart(c) = &t.v {
+                    if c.id == id {
+                        events.push(Event::OpenCommandBlock(
+                            CmdTarget::Cart(id),
+                            c.command.clone(),
+                            c.cmd_output.clone(),
+                        ));
+                    }
+                }
             }
         }
         self.tick_maps(events);

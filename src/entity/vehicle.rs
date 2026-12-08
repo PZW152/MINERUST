@@ -338,6 +338,16 @@ impl Tracked {
                         v.push(("Fuel", Nbt::Short(c.fuel as i16)));
                     }
                     CartKind::Tnt => v.push(("TNTFuse", Nbt::Int(c.fuse))),
+                    // CommandBlockLogic.writeDataToNBT
+                    CartKind::Command => {
+                        v.push(("Command", Nbt::String(c.command.clone())));
+                        v.push(("SuccessCount", Nbt::Int(c.cmd_success)));
+                        v.push(("CustomName", Nbt::String(c.cmd_name.clone())));
+                        if let Some(o) = &c.cmd_output {
+                            v.push(("LastOutput", Nbt::String(o.clone())));
+                        }
+                        v.push(("TrackOutput", Nbt::Byte(c.cmd_track as i8)));
+                    }
                     CartKind::Chest | CartKind::Hopper => {
                         let items = c
                             .slots
@@ -416,6 +426,15 @@ impl Tracked {
                     if let Some(fz) = t.int("TNTFuse") {
                         c.fuse = fz as i32;
                     }
+                }
+                CartKind::Command => {
+                    c.command = t.string("Command").unwrap_or_default().to_string();
+                    c.cmd_success = t.int("SuccessCount").unwrap_or(0) as i32;
+                    if let Some(n) = t.string("CustomName") {
+                        c.cmd_name = n.to_string();
+                    }
+                    c.cmd_output = t.string("LastOutput").map(|s| s.to_string());
+                    c.cmd_track = t.int("TrackOutput").map_or(true, |b| b != 0);
                 }
                 CartKind::Chest | CartKind::Hopper => {
                     for it in t.list("Items") {

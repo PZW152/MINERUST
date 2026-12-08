@@ -151,6 +151,8 @@ pub enum CartOut {
     Sound(&'static str, f32, f32),
     /// `setEntityState(10)`: the client's cart is ignited.
     Ignited,
+    /// `EntityMinecartCommandBlock.onActivatorRailPass`: run its command.
+    Command,
     /// `riddenByEntity.mountEntity(this)` again (a hit broke it).
     Remount,
 }
@@ -202,6 +204,14 @@ pub struct Minecart {
     // EntityMinecartHopper
     pub blocked: bool,
     pub transfer: i32,
+    // EntityMinecartCommandBlock: its CommandBlockLogic and
+    // activatorRailCooldown
+    pub command: String,
+    pub cmd_success: i32,
+    pub cmd_name: String,
+    pub cmd_output: Option<String>,
+    pub cmd_track: bool,
+    rail_cooldown: i32,
 }
 
 pub const WIDTH: f32 = 0.98;
@@ -238,6 +248,12 @@ impl Minecart {
             slots: vec![None; kind.slots()],
             drop_contents_when_dead: true,
             blocked: true,
+            command: String::new(),
+            cmd_success: 0,
+            cmd_name: "@".into(),
+            cmd_output: None,
+            cmd_track: true,
+            rail_cooldown: 0,
             transfer: -1,
         }
     }
@@ -470,6 +486,8 @@ impl Minecart {
         fx: &mut Vec<Fx>,
         out: &mut Vec<CartOut>,
     ) {
+        // World.updateEntityWithOptionalForce: ++ticksExisted
+        self.e.ticks_existed += 1;
         if self.rolling_amplitude > 0 {
             self.rolling_amplitude -= 1;
         }
@@ -620,6 +638,12 @@ impl Minecart {
             CartKind::Tnt => {
                 if powered && self.fuse < 0 {
                     self.ignite(out);
+                }
+            }
+            CartKind::Command => {
+                if powered && self.e.ticks_existed - self.rail_cooldown >= 4 {
+                    out.push(CartOut::Command);
+                    self.rail_cooldown = self.e.ticks_existed;
                 }
             }
             CartKind::Hopper => {

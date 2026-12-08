@@ -6,8 +6,8 @@ use crate::lang::Lang;
 use crate::menu::widgets::TextField;
 
 pub struct GuiCommandBlock {
-    /// The block being edited.
-    pub pos: [i32; 3],
+    /// The block or minecart being edited.
+    pub pos: crate::sim::CmdTarget,
     command: TextField,
     output: TextField,
 }
@@ -24,7 +24,7 @@ impl GuiCommandBlock {
     /// `initGui`: the command and, when there is one, the last output
     /// without its formatting (`getUnformattedText`); otherwise the
     /// output field also shows the command (`getCustomName` returns it).
-    pub fn new(ui: &Ui, pos: [i32; 3], command: &str, output: Option<&str>) -> GuiCommandBlock {
+    pub fn new(ui: &Ui, pos: crate::sim::CmdTarget, command: &str, output: Option<&str>) -> GuiCommandBlock {
         let x = (ui.w / 2.0).floor() - 150.0;
         let mut c = TextField::new(x, 50.0, 300.0, 20.0);
         c.max_len = 32767;

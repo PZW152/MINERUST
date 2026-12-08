@@ -355,6 +355,9 @@ impl Sim {
                     self.play.open = Open::Cart(id);
                     self.play.inv_dirty = true;
                 }
+                // EntityMinecartCommandBlock.interactFirst:
+                // openEditCommandBlock on the client
+                CartKind::Command => self.open_command_cart = Some(id),
                 _ => {}
             },
         }
@@ -517,6 +520,7 @@ impl Sim {
                 }
                 CartOut::Explode(p, size, ignited) => self.mobs.queue_explosion(p, size, ignited),
                 CartOut::Sound(n, v, pi) => self.vehicle_sounds.push((n, pos, v, pi)),
+                CartOut::Command => self.cart_commands_due.push(id),
                 CartOut::Ignited => self
                     .vehicle_events
                     .push(Event::VehicleStatus(vec![(id, 10)])),
