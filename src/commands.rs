@@ -2106,6 +2106,7 @@ fn clock() -> String {
 fn tile_entity_id(id: u8) -> Option<&'static str> {
     Some(match id {
         52 => "MobSpawner",
+        116 => "EnchantTable",
         137 => "Control",
         63 | 68 => "Sign",
         54 | 146 => "Chest",

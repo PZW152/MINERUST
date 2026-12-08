@@ -44,6 +44,8 @@ pub enum Tile {
         /// `transferCooldown`
         cooldown: i32,
     },
+    /// `TileEntityEnchantmentTable`: kept for its custom name
+    EnchantTable,
     /// `TileEntityMobSpawner` (`MobSpawnerBaseLogic.mobID`)
     Spawner {
         mob: String,
@@ -407,6 +409,9 @@ pub struct InvView {
     pub merchant_name: String,
     /// `GuiMerchant.selectedMerchantRecipe`
     pub merchant_index: usize,
+    /// The open container's custom name (`S2DPacketOpenWindow` with
+    /// `useProvidedTitle`), or none for its own.
+    pub title: Option<String>,
     /// The open dispenser window is a dropper's (`container.dropper`).
     pub dropper: bool,
     /// `ContainerBeacon`'s bars: levels, primary and secondary power.
@@ -424,6 +429,10 @@ pub struct ItemView {
 }
 
 pub struct Play {
+    /// `setCustomName` / `func_145976_a` of containers placed from a named
+    /// item (`onBlockPlacedBy`): the window title in place of the
+    /// container's own name, kept as `CustomName`.
+    pub tile_names: std::collections::HashMap<Pos, String>,
     /// The boat, minecart or mob the player rides while the world is
     /// saved: it goes in the player's data, not its chunk.
     pub player_mount: Option<u32>,
@@ -727,6 +736,7 @@ fn facing_meta(yaw: f32) -> i32 {
 impl InvView {
     pub fn empty() -> InvView {
         InvView {
+            title: None,
             beacon: [0; 3],
             inv: Inventory::default(),
             open: Open::None,
@@ -748,6 +758,7 @@ impl InvView {
 impl Play {
     pub fn new(mode: GameMode) -> Play {
         Play {
+            tile_names: Default::default(),
             player_mount: None,
             wear_rand: JavaRandom::new(0),
             broke: Vec::new(),
@@ -850,6 +861,18 @@ impl Play {
                 Vec::new()
             },
             merchant_name: self.merchant_name.clone(),
+            title: match &self.open {
+                // InventoryLargeChest.getInventoryName: the upper half's
+                // name, else the lower's
+                Open::Chest(halves) => halves.iter().find_map(|p| self.tile_names.get(p).cloned()),
+                Open::Furnace(p)
+                | Open::Brewing(p)
+                | Open::Dispenser(p)
+                | Open::Hopper(p)
+                | Open::Enchant(p)
+                | Open::Beacon(p) => self.tile_names.get(p).cloned(),
+                _ => None,
+            },
             merchant_index: self.merchant_index,
             dropper: matches!(&self.open, Open::Dispenser(p)
                 if matches!(self.tiles.get(p), Some(Tile::Dispenser { dropper: true, .. }))),
@@ -1135,6 +1158,7 @@ impl Play {
     /// `breakBlock` of a block with a tile entity: the tile goes, its
     /// contents drop.
     fn drop_tile(&mut self, w: &mut ServerWorld, p: Pos) {
+        self.tile_names.remove(&p);
         if let Some(t) = self.tiles.remove(&p) {
             let spill = !matches!(t, Tile::Skull { .. });
             let slots: Vec<Option<Stack>> = match t {
@@ -1155,6 +1179,7 @@ impl Play {
                     }
                 }
                 Tile::Spawner { .. }
+                | Tile::EnchantTable
                 | Tile::FlowerPot { .. }
                 | Tile::Sign { .. }
                 | Tile::Comparator { .. }
@@ -2212,6 +2237,39 @@ impl Play {
             w.set_block(p[0], p[1] + 1, p[2], id, 8, 3);
         } else {
             w.set_block(p[0], p[1], p[2], id, meta, 3);
+            // onBlockPlacedBy: a named item names the tile entity
+            let name = self.inv.held().and_then(|s| s.custom_name());
+            match id {
+                block::CHEST
+                | block::TRAPPED_CHEST
+                | block::FURNACE
+                | block::BREWING_STAND
+                | block::BEACON
+                | block::DISPENSER
+                | block::DROPPER
+                | block::HOPPER
+                | block::ENCHANTING_TABLE => match name {
+                    Some(n) => {
+                        if id == block::ENCHANTING_TABLE {
+                            self.tiles.insert(p, Tile::EnchantTable);
+                        }
+                        self.tile_names.insert(p, n);
+                    }
+                    None => {
+                        self.tile_names.remove(&p);
+                    }
+                },
+                // CommandBlockLogic.setName
+                block::COMMAND_BLOCK => {
+                    if let Some(n) = name {
+                        let t = self.tiles.entry(p).or_insert_with(Tile::command_block);
+                        if let Tile::CommandBlock { name, .. } = t {
+                            *name = n;
+                        }
+                    }
+                }
+                _ => {}
+            }
             match id {
                 // onBlockPlacedBy runs after the facing chosen in onBlockAdded.
                 block::DISPENSER | block::DROPPER => {
@@ -3288,6 +3346,7 @@ impl Play {
             .filter(|(p, _)| p[0] >> 4 == cx && p[2] >> 4 == cz)
             .map(|(p, t)| {
                 let (id, mut extra) = match t {
+                    Tile::EnchantTable => ("EnchantTable", vec![]),
                     Tile::Chest { slots } => ("Chest", vec![("Items", items(slots))]),
                     Tile::Dispenser { slots, dropper } => (
                         if *dropper { "Dropper" } else { "Trap" },
@@ -3408,6 +3467,14 @@ impl Play {
                     ("z", Nbt::Int(p[2])),
                 ];
                 v.append(&mut extra);
+                if let Some(n) = self.tile_names.get(p) {
+                    if matches!(
+                        id,
+                        "Chest" | "Furnace" | "Cauldron" | "Beacon" | "Trap" | "Dropper" | "Hopper" | "EnchantTable"
+                    ) {
+                        v.push(("CustomName", Nbt::String(n.clone())));
+                    }
+                }
                 compound(v)
             })
             .collect()
@@ -3433,6 +3500,7 @@ impl Play {
             v
         };
         let tile = match id {
+            "EnchantTable" => Tile::EnchantTable,
             "Chest" => {
                 let v = fill(27);
                 let mut a = [None; 27];
@@ -3531,6 +3599,20 @@ impl Play {
             }
             _ => return,
         };
+        // TileEntityChest / Furnace / ... readFromNBT: CustomName
+        match t.string("CustomName") {
+            Some(n)
+                if matches!(
+                    id,
+                    "Chest" | "Furnace" | "Cauldron" | "Beacon" | "Trap" | "Dropper" | "Hopper" | "EnchantTable"
+                ) =>
+            {
+                self.tile_names.insert(pos, n.to_string());
+            }
+            _ => {
+                self.tile_names.remove(&pos);
+            }
+        }
         self.tiles.insert(pos, tile);
     }
 
@@ -3751,6 +3833,7 @@ impl Play {
                 }
                 Tile::Comparator { output } => format!("K,{},{},{},{}", p[0], p[1], p[2], output),
                 Tile::Daylight => format!("L,{},{},{}", p[0], p[1], p[2]),
+                Tile::EnchantTable => format!("N,{},{},{}", p[0], p[1], p[2]),
                 Tile::CommandBlock {
                     command,
                     success,
@@ -3947,6 +4030,11 @@ impl Play {
                 self.tiles
                     .insert(pos(f[1], f[2], f[3].trim())?, Tile::Daylight);
             }
+            "N" => {
+                let f: Vec<&str> = line.splitn(4, ',').collect();
+                self.tiles
+                    .insert(pos(f[1], f[2], f[3].trim())?, Tile::EnchantTable);
+            }
             "K" => {
                 let f: Vec<&str> = line.splitn(5, ',').collect();
                 self.tiles.insert(
@@ -3985,6 +4073,28 @@ impl Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TileEntityChest / TileEntityEnchantmentTable: CustomName goes out and
+    /// comes back, and names the window (`hasCustomInventoryName`)
+    #[test]
+    fn container_custom_name_saved() {
+        let mut p = Play::new(GameMode::Survival);
+        p.tiles.insert([1, 64, 2], Tile::Chest { slots: [None; 27] });
+        p.tiles.insert([3, 64, 2], Tile::EnchantTable);
+        p.tile_names.insert([1, 64, 2], "Loot".into());
+        p.tile_names.insert([3, 64, 2], "Magic".into());
+        let tags = p.tiles_nbt(0, 0);
+        assert_eq!(tags.len(), 2);
+        let mut q = Play::new(GameMode::Survival);
+        for t in &tags {
+            q.tile_from_nbt(t);
+        }
+        assert_eq!(q.tile_names.get(&[1, 64, 2]).map(|s| s.as_str()), Some("Loot"));
+        assert_eq!(q.tile_names.get(&[3, 64, 2]).map(|s| s.as_str()), Some("Magic"));
+        assert!(matches!(q.tiles.get(&[3, 64, 2]), Some(Tile::EnchantTable)));
+        q.open = Open::Chest(vec![[1, 64, 2]]);
+        assert_eq!(q.view().title.as_deref(), Some("Loot"));
+    }
 
     #[test]
     fn furnace_smelts_iron_with_coal() {

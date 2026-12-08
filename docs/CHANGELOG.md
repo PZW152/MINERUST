@@ -9,7 +9,8 @@
 
 ## 2026-11-30
 
-- Boats and minecarts catch fire from a burning arrow or a blaze's fireball (setFire(5)), take the burn damage like any entity, and are drawn in flames while they burn (the burning flag goes to the client; also for ones set alight by lava or summoned with Fire)
+- Named containers keep their custom name: a chest, furnace, brewing stand, beacon, dispenser, dropper, hopper or enchanting table placed from a renamed item shows that name as its window title and saves it as CustomName; a renamed command block names its sender
+- `4618cf1` - Boats and minecarts catch fire from a burning arrow or a blaze's fireball (setFire(5)), take the burn damage like any entity, and are drawn in flames while they burn (the burning flag goes to the client; also for ones set alight by lava or summoned with Fire)
 - `9c80e67` - Ghast and blaze fireballs and wither skulls hit boats, minecarts, paintings and item frames too, damaging them (and blowing up there for the big ones) instead of passing through
 - `4263a70` - Arrows, snowballs, eggs and ender pearls hit boats, minecarts, paintings and item frames instead of flying through them (canBeCollidedWith): a painting breaks and drops, an item frame lets go of its item, a boat or minecart rocks and takes the arrow's damage (a creative player's arrow breaks it at once), and the arrow stops there
 - `555fc6e` - Leaving the world while in a minecart, a boat or on a pig or horse saves the mount with the player (level.dat Player.Riding, not in its chunk), and the next time the world opens it is there again with the player on it, as vanilla does at login (ServerConfigurationManager)

@@ -26,7 +26,7 @@ AI：
 
 生成與狀態：
 - [ ] 火焰彈：只有被玩家打回的火焰彈記得射手是玩家；碰撞不看其他火焰彈（`EntityFireball.canBeCollidedWith` 為真，原版兩顆火焰彈會互撞）
-- [ ] 殭屍增援的剩餘部分：丟擲物與爆炸造成的傷害還不知道來源實體（`DamageSource.getEntity`，只看攻擊目標）；找生成點時 `checkNoEntityCollision` 只看生物、玩家與船，沒看礦車、點燃的 TNT 與掉落方塊；跟隨距離的 `Random zombie-spawn bonus` 修飾值
+- [ ] 殭屍增援的剩餘部分：爆炸造成的傷害還不知道來源實體（`DamageSource.getEntity`，只看攻擊目標）；找生成點時 `checkNoEntityCollision` 只看生物、玩家與船，沒看礦車、點燃的 TNT 與掉落方塊；跟隨距離的 `Random zombie-spawn bonus` 修飾值
 - [ ] `onSpawnWithEgg` 的其餘部分：殭屍的擊退抗性加成、跟隨距離的 `nextGaussian`、
       馬的逐行核對
 - [ ] 區塊的 `InhabitedTime`：Anvil 存檔已讀寫；MINERUST 自己的存檔格式（`level.txt` 世界）還不存，重新載入從 0 開始
@@ -40,8 +40,8 @@ AI：
 ## 3. 方塊與世界
 
 缺少的方塊：
-- [ ] 指令方塊的剩餘部分：放置時用物品的自訂名稱當發送者名稱（`onBlockPlacedBy`）；`@r`、`@a` 等選擇器只對單一玩家；「通知管理員」與「只給發送者」的訊息用鍵名分類近似；成功次數成功時一律 1（原版是選擇器選中的數量）
-- [ ] 其餘方塊（觸發鐵軌、終界箱、陷阱箱、信標、頭顱、手上與掉落的箱子已完成；頭顱尚缺：玩家頭的 `SkullOwner` 皮膚、生物戴的玩家頭與幼體頭上的東西、頭顱方塊的碰撞箱；信標尚缺放置時的自訂名稱、光束在客戶端的 `beamRenderCounter` 以世界時間計）
+- [ ] 指令方塊的剩餘部分：`@r`、`@a` 等選擇器只對單一玩家；「通知管理員」與「只給發送者」的訊息用鍵名分類近似；成功次數成功時一律 1（原版是選擇器選中的數量）
+- [ ] 其餘方塊（觸發鐵軌、終界箱、陷阱箱、信標、頭顱、手上與掉落的箱子已完成；頭顱尚缺：玩家頭的 `SkullOwner` 皮膚、生物戴的玩家頭與幼體頭上的東西、頭顱方塊的碰撞箱；信標尚缺光束在客戶端的 `beamRenderCounter` 以世界時間計）
 - [ ] 睡覺時的玩家模型（`RenderPlayer.renderLivingAt` 的 renderOffset 與 `rotateCorpse`）：原版 `RenderGlobal` 睡覺時也畫自己，但 shotcompare 場景 `sleep` 裡原版第一人稱看不到身體；照原始碼移植後這裡會在眼前看到臉（差異 5.0 對 2.1），原因未查出，目前不畫。只有別的玩家看得到，單人遊戲看不出差別
 
 

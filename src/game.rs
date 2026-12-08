@@ -783,6 +783,7 @@ impl Game {
                 repair_cost: 0,
                 offers: Vec::new(),
                 merchant_name: String::new(),
+                title: None,
                 merchant_index: 0,
                 dropper: false,
             },

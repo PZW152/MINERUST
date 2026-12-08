@@ -904,20 +904,20 @@ fn foreground(ui: &mut Ui, view: &InvView, lang: &Lang, left: f32, top: f32, xs:
             };
             centered(ui, &t);
         }
-        Open::Furnace(_) => centered(ui, lang.get("container.furnace")),
-        Open::Brewing(_) => centered(ui, lang.get("container.brewing")),
+        Open::Furnace(_) => centered(ui, view.title.as_deref().unwrap_or(lang.get("container.furnace"))),
+        Open::Brewing(_) => centered(ui, view.title.as_deref().unwrap_or(lang.get("container.brewing"))),
         Open::Dispenser(_) => centered(
             ui,
-            lang.get(if view.dropper {
+            view.title.as_deref().unwrap_or(lang.get(if view.dropper {
                 "container.dropper"
             } else {
                 "container.dispenser"
-            }),
+            })),
         ),
         // GuiHopper.drawGuiContainerForegroundLayer
         Open::Hopper(_) => {
             ui.text(
-                lang.get("container.hopper"),
+                view.title.as_deref().unwrap_or(lang.get("container.hopper")),
                 left + 8.0,
                 top + 6.0,
                 fg,
@@ -926,7 +926,7 @@ fn foreground(ui: &mut Ui, view: &InvView, lang: &Lang, left: f32, top: f32, xs:
         }
         Open::Enchant(_) => {
             ui.text(
-                lang.get("container.enchant"),
+                view.title.as_deref().unwrap_or(lang.get("container.enchant")),
                 left + 12.0,
                 top + 5.0,
                 fg,
@@ -958,7 +958,7 @@ fn foreground(ui: &mut Ui, view: &InvView, lang: &Lang, left: f32, top: f32, xs:
             } else {
                 "container.chest"
             };
-            ui.text(lang.get(k), left + 8.0, top + 6.0, fg, false);
+            ui.text(view.title.as_deref().unwrap_or(lang.get(k)), left + 8.0, top + 6.0, fg, false);
         }
     }
     ui.text(inv, left + 8.0, top + ys - 96.0 + 2.0, fg, false);
