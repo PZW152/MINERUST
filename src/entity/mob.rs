@@ -3378,6 +3378,9 @@ pub struct Outcome {
     /// from an arrow or a thrown thing: its id, the damage, whether the
     /// player is behind it, and whether it catches fire (`setFire(5)`).
     pub vehicle_hits: Vec<(u32, f32, bool, bool)>,
+    /// A ghast's fireball hit by an arrow or a thrown thing, and who is
+    /// behind it (none for the player)
+    pub fireball_knocks: Vec<(u32, Option<u32>)>,
     /// What mobs' tasks did to other mobs this tick.
     pub pokes: Vec<(u32, ai::Poke)>,
 }
@@ -3623,6 +3626,11 @@ impl Mobs {
                     }
                     // EntityPlayer.attackEntityFrom returns at once for 0
                     Impact::Hurt(Target::Player, _) => {}
+                    Impact::Hurt(Target::Other(id), _) if id & nether::FIREBALL_ID != 0 => match t.thrower {
+                        Shooter::Player => out.fireball_knocks.push((id, None)),
+                        Shooter::Mob(m) => out.fireball_knocks.push((id, Some(m))),
+                        Shooter::None => {}
+                    },
                     Impact::Hurt(Target::Other(id), amount) => {
                         out.vehicle_hits.push((id, amount, t.thrower == Shooter::Player, false));
                     }
@@ -4120,7 +4128,46 @@ impl Mobs {
         // EntityFireball.onUpdate
         let mut k = 0;
         while k < self.fireballs.len() {
-            let hit = nether::tick_fireball(&mut self.fireballs[k], w, player, &self.list, &self.hit_boxes);
+            // EntityLargeFireball.canBeCollidedWith: the other balls too
+            let mut others = self.hit_boxes.clone();
+            let me = self.fireballs[k].id;
+            others.extend(
+                self.fireballs
+                    .iter()
+                    .filter(|f| f.collidable() && f.id != me)
+                    .map(|f| (f.id, f.bb())),
+            );
+            let hit = nether::tick_fireball(&mut self.fireballs[k], w, player, &self.list, &others);
+            // attackEntityFrom on the ball that was hit: along the look of
+            // the source entity (the shooter, or the ball itself without one)
+            if let Some((nether::Impact::Other(id), _)) = &hit {
+                if id & nether::FIREBALL_ID != 0 {
+                    let f = &self.fireballs[k];
+                    let source = if f.wither > 0 {
+                        // causeMobDamage(shooter), or magic with no entity
+                        (f.shooter_id() != u32::MAX)
+                            .then(|| self.list.iter().find(|m| m.id == f.shooter_id()))
+                            .flatten()
+                            .map(|m| (m.yaw, m.pitch, Some(Some(m.id))))
+                    } else if f.by_player {
+                        Some((player.yaw, player.pitch, Some(None)))
+                    } else {
+                        match self.list.iter().find(|m| m.id == f.shooter_id() && m.health > 0.0) {
+                            Some(m) => Some((m.yaw, m.pitch, Some(Some(m.id)))),
+                            None => {
+                                let (y, p) = f.rotation();
+                                Some((y, p, None))
+                            }
+                        }
+                    };
+                    let id = *id;
+                    if let Some((yaw, pitch, s)) = source {
+                        if let Some(o) = self.fireballs.iter_mut().find(|o| o.id == id) {
+                            o.knock(yaw, pitch, s);
+                        }
+                    }
+                }
+            }
             let gone = self.fireballs[k].ticks_alive() > 600;
             match hit {
                 Some((imp, at)) if self.fireballs[k].wither > 0 => {
@@ -4163,6 +4210,7 @@ impl Mobs {
                                 }
                             }
                         }
+                        nether::Impact::Other(id) if id & nether::FIREBALL_ID != 0 => {}
                         // causeMobDamage(shooter) 8, or magic 5 without one
                         nether::Impact::Other(id) => {
                             let amount = if f.shooter_id() != u32::MAX { 8.0 } else { 5.0 };
@@ -4224,6 +4272,7 @@ impl Mobs {
                                 }
                             }
                         }
+                        nether::Impact::Other(id) if id & nether::FIREBALL_ID != 0 => {}
                         nether::Impact::Other(id) => {
                             // EntitySmallFireball: setFire(5) after the hit
                             out.vehicle_hits.push((id, if f.small { 5.0 } else { 6.0 }, f.by_player, f.small));
@@ -4526,10 +4575,35 @@ impl Mobs {
             self.list.push(m);
         }
         self.throwables.append(&mut out.thrown);
-        let boxes = std::mem::take(&mut self.hit_boxes);
+        // EntityLargeFireball.canBeCollidedWith: arrows and thrown things
+        // hit it too
+        let mut boxes = std::mem::take(&mut self.hit_boxes);
+        let own = boxes.len();
+        boxes.extend(self.fireballs.iter().filter(|f| f.collidable()).map(|f| (f.id, f.bb())));
         tick_arrows(&mut self.arrows, w, player, out, &mut self.list, &boxes);
         self.hit_boxes = boxes;
         self.tick_throwables(w, player, out);
+        self.hit_boxes.truncate(own);
+        self.knock_fireballs(player, out);
+    }
+
+    /// `EntityFireball.attackEntityFrom` from an arrow or a thrown thing:
+    /// the ball flies along the look of the one behind it, who becomes its
+    /// shooter (a snowball sends a ghast's fireball back).
+    fn knock_fireballs(&mut self, player: &PlayerInfo, out: &mut Outcome) {
+        for (id, by) in std::mem::take(&mut out.fireball_knocks) {
+            let look = match by {
+                None => Some((player.yaw, player.pitch, Some(None))),
+                Some(m) => self
+                    .list
+                    .iter()
+                    .find(|x| x.id == m && x.health > 0.0)
+                    .map(|x| (x.yaw, x.pitch, Some(Some(m)))),
+            };
+            if let (Some((yaw, pitch, s)), Some(f)) = (look, self.fireballs.iter_mut().find(|f| f.id == id)) {
+                f.knock(yaw, pitch, s);
+            }
+        }
     }
 
     /// `attackEntityFrom(DamageSource.causePlayerDamage(player), damage)`
@@ -6697,6 +6771,19 @@ fn tick_arrows(
             match h.target {
                 // EntityHanging / EntityMinecart / EntityBoat.attackEntityFrom
                 // return true
+                // EntityFireball.attackEntityFrom: true when the arrow has a
+                // shooter, which sends the ball along its look
+                Target::Other(id) if id & nether::FIREBALL_ID != 0 => {
+                    let by = match a.shooter {
+                        Shooter::Player => Some(None),
+                        Shooter::Mob(m) => Some(Some(m)),
+                        Shooter::None => None,
+                    };
+                    if let Some(by) = by {
+                        out.fireball_knocks.push((id, by));
+                    }
+                    result = Some(by.is_some());
+                }
                 Target::Other(id) => {
                     // a burning arrow: setFire(5) first
                     out.vehicle_hits.push((id, h.damage as f32, a.shooter == Shooter::Player, h.burning));

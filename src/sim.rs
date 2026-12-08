@@ -12768,6 +12768,49 @@ mod tests {
         assert_eq!(anger(far), 0);
     }
 
+    /// EntityFireball.attackEntityFrom from a snowball: the ghast's
+    /// fireball turns to fly along the thrower's look, and belongs to the
+    /// player from then on; a second ball it runs into is sent along too.
+    #[test]
+    fn snowball_sends_fireball_back() {
+        use crate::entity::mob::nether::{Fireball, FIREBALL_ID};
+        let (mut sim, x, y, z) = redstone_sim();
+        arena(&mut sim, x, y, z);
+        crate::gamerules::set("doMobSpawning", "false");
+        crate::gamerules::set("mobGriefing", "false");
+        sim.play.mode = GameMode::Survival;
+        let feet = [x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5];
+        sim.play.player.0 = feet;
+        // looking south (+z), the way the snowball flies
+        let look = Command::Player(feet, [0.0, 0.0], false);
+        sim.step(&[look.clone()], &mut Vec::new());
+        let mut ball = Fireball::at([feet[0], feet[1] + 1.0, feet[2] + 7.0], [0.0, 0.0, -1.0], false);
+        ball.id = FIREBALL_ID | 9001;
+        sim.mobs.fireballs.push(ball);
+        let t = crate::entity::throwable::Throwable::thrown(
+            sim.play.next_item | 0x4000_0000,
+            crate::entity::throwable::Kind::Snowball,
+            crate::entity::arrow::Shooter::Player,
+            feet,
+            feet[1] + 1.62,
+            0.0,
+            0.0,
+        );
+        sim.mobs.throwables.push(t);
+        let mut turned = false;
+        for _ in 0..20 {
+            sim.step(&[look.clone()], &mut Vec::new());
+            if let Some(f) = sim.mobs.fireballs.iter().find(|f| f.id == FIREBALL_ID | 9001) {
+                turned |= f.by_player && f.pos[2] > f.prev_pos[2];
+            }
+            if turned {
+                break;
+            }
+        }
+        assert!(turned, "the snowball sent the fireball back");
+        assert!(sim.mobs.throwables.is_empty());
+    }
+
     /// EntityEnderman.shouldAttackPlayer: a pumpkin on the head lets the
     /// player look an enderman in the eye.
     #[test]

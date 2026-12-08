@@ -133,6 +133,36 @@ impl Fireball {
     /// player's look (`getLookVec`) and the player becomes its shooter.
     /// Small fireballs and wither skulls are not hit (`canBeCollidedWith`).
     pub fn deflect(&mut self, yaw: f32, pitch: f32) -> bool {
+        self.knock(yaw, pitch, Some(None))
+    }
+
+    /// `canBeCollidedWith`: only the ghast's kind, once the client knows it
+    pub fn collidable(&self) -> bool {
+        !self.small && self.wither == 0 && self.id != 0
+    }
+
+    /// The 1 x 1 box (`setSize(1.0F, 1.0F)`, no y offset)
+    pub fn bb(&self) -> Aabb {
+        Aabb {
+            min: [self.pos[0] - 0.5, self.pos[1], self.pos[2] - 0.5],
+            max: [self.pos[0] + 0.5, self.pos[1] + 1.0, self.pos[2] + 0.5],
+        }
+    }
+
+    /// `rotationYaw` / `rotationPitch` as `onUpdate` sets them from the
+    /// motion, for a ball that is the source of the damage itself
+    pub fn rotation(&self) -> (f32, f32) {
+        let m = self.motion;
+        let h = (m[0] * m[0] + m[2] * m[2]).sqrt();
+        let yaw = (m[2].atan2(m[0]) * 180.0 / std::f64::consts::PI) as f32 + 90.0;
+        let pitch = (h.atan2(m[1]) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+        (yaw, pitch)
+    }
+
+    /// `EntityFireball.attackEntityFrom` with a source entity looking along
+    /// `yaw` / `pitch`: the ball flies that way; a living source
+    /// (`Some(None)` the player, `Some(Some(id))` a mob) becomes its shooter.
+    pub fn knock(&mut self, yaw: f32, pitch: f32, shooter: Option<Option<u32>>) -> bool {
         if self.small || self.wither != 0 {
             return false;
         }
@@ -144,8 +174,17 @@ impl Fireball {
         let look = [(f2 * f3) as f64, f4 as f64, (f1 * f3) as f64];
         self.motion = look;
         self.acc = [look[0] * 0.1, look[1] * 0.1, look[2] * 0.1];
-        self.shooter = u32::MAX;
-        self.by_player = true;
+        match shooter {
+            Some(None) => {
+                self.shooter = u32::MAX;
+                self.by_player = true;
+            }
+            Some(Some(id)) => {
+                self.shooter = id;
+                self.by_player = false;
+            }
+            None => {}
+        }
         true
     }
 

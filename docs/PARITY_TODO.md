@@ -25,7 +25,7 @@ AI：
 - [ ] 魷魚的移動仍比原版早一個 tick 套用，`inWater` 用的是魷魚自己的判斷箱
 
 生成與狀態：
-- [ ] 火焰彈：只有被玩家打回的火焰彈記得射手是玩家；碰撞不看其他火焰彈（`EntityFireball.canBeCollidedWith` 為真，原版兩顆火焰彈會互撞）
+- [ ] 火焰彈：只有被玩家打回的火焰彈記得射手是玩家
 - [ ] 殭屍增援的剩餘部分：爆炸造成的傷害還不知道來源實體（`DamageSource.getEntity`，只看攻擊目標）；找生成點時 `checkNoEntityCollision` 只看生物、玩家與船，沒看礦車、點燃的 TNT 與掉落方塊；跟隨距離的 `Random zombie-spawn bonus` 修飾值
 - [ ] `onSpawnWithEgg` 的其餘部分：殭屍的擊退抗性加成、跟隨距離的 `nextGaussian`、
       馬的逐行核對

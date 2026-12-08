@@ -2725,7 +2725,7 @@ mod tests {
             "/summon Arrow ~ ~5 ~ {damage:7.5d,pickup:1b}",
             "/summon Snowball ~ ~5 ~",
             "/summon ThrownPotion ~ ~5 ~ {Potion:{id:373,Damage:16421s,Count:1b}}",
-            "/summon Fireball ~ ~5 ~ {direction:[0.0d,0.1d,0.0d],ExplosionPower:3}",
+            "/summon Fireball ~ ~9 ~ {direction:[0.0d,0.1d,0.0d],ExplosionPower:3}",
             "/summon SmallFireball ~ ~5 ~",
         ] {
             assert_eq!(run(&mut sim, c)[0].key, "commands.summon.success", "{c}");
