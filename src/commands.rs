@@ -24,6 +24,26 @@ fn usage(key: &str) -> Fail {
     Fail(ChatMsg::red("commands.generic.usage", vec![tr(key)]))
 }
 
+/// `WrongUsageException(key, args)`: the usage line with its arguments.
+fn usage_with(key: &str, args: Vec<String>) -> Fail {
+    let mut a = format!("\u{6}{key}");
+    for x in args {
+        a.push('\u{1f}');
+        a.push_str(&x);
+    }
+    Fail(ChatMsg::red("commands.generic.usage", vec![a]))
+}
+
+/// `CommandBase.getPlayerName`: a selector is the player, any other
+/// name is taken as it is (a fake player).
+fn player_name(s: &str) -> String {
+    if s.starts_with('@') {
+        PLAYER_NAME.to_string()
+    } else {
+        s.to_string()
+    }
+}
+
 /// A `ChatComponentTranslation` argument (plain strings stay as they are).
 fn tr(key: &str) -> String {
     format!("\u{1}{key}")
@@ -153,7 +173,7 @@ fn block_by_text(s: &str, notes: &mut Vec<ChatMsg>) -> Result<u16, Fail> {
 }
 
 /// The commands `help` lists, by name, with their usage key.
-const COMMANDS: [(&str, &str); 29] = [
+const COMMANDS: [(&str, &str); 30] = [
     ("achievement", "commands.achievement.usage"),
     ("clear", "commands.clear.usage"),
     ("defaultgamemode", "commands.defaultgamemode.usage"),
@@ -168,6 +188,7 @@ const COMMANDS: [(&str, &str); 29] = [
     ("me", "commands.me.usage"),
     ("playsound", "commands.playsound.usage"),
     ("say", "commands.say.usage"),
+    ("scoreboard", "commands.scoreboard.usage"),
     ("seed", "commands.seed.usage"),
     ("setblock", "commands.setblock.usage"),
     ("setworldspawn", "commands.setworldspawn.usage"),
@@ -307,6 +328,41 @@ pub fn tab_complete(text: &str) -> Vec<String> {
             }
             "playsound" if n == 2 => matching_last(a, &players),
             "summon" if n == 1 => matching_last(a, &ENTITY_NAMES),
+            // CommandScoreboard.addTabCompletionOptions (the parts that need
+            // no scoreboard: sub-commands, criteria, slots, options)
+            "scoreboard" => {
+                let sub = a[0].to_lowercase();
+                let sub2 = a.get(1).map(|x| x.to_lowercase()).unwrap_or_default();
+                let colours: Vec<&str> = crate::scoreboard::COLORS.iter().map(|c| c.0).collect();
+                match (n, sub.as_str(), sub2.as_str()) {
+                    (1, ..) => matching_last(a, &["objectives", "players", "teams"]),
+                    (2, "objectives", _) => matching_last(a, &["list", "add", "remove", "setdisplay"]),
+                    (2, "players", _) => matching_last(a, &["set", "add", "remove", "reset", "list"]),
+                    (2, "teams", _) => {
+                        matching_last(a, &["add", "remove", "join", "leave", "empty", "list", "option"])
+                    }
+                    (4, "objectives", "add") => {
+                        let mut v: Vec<&str> = crate::scoreboard::FIXED_CRITERIA.to_vec();
+                        v.extend(crate::stats::ACHIEVEMENTS.iter().map(|e| e.0));
+                        matching_last(a, &v)
+                    }
+                    (3, "objectives", "setdisplay") => matching_last(a, &["list", "sidebar", "belowName"]),
+                    (3, "players", _) => matching_last(a, &players),
+                    (n, "teams", "join") if n >= 4 => matching_last(a, &players),
+                    (n, "teams", "leave") if n >= 3 => matching_last(a, &players),
+                    (4, "teams", "option") => {
+                        matching_last(a, &["color", "friendlyfire", "seeFriendlyInvisibles"])
+                    }
+                    (5, "teams", "option") => {
+                        if a[3].eq_ignore_ascii_case("color") {
+                            matching_last(a, &colours)
+                        } else {
+                            matching_last(a, &["true", "false"])
+                        }
+                    }
+                    _ => Vec::new(),
+                }
+            }
             "achievement" if n == 1 => matching_last(a, &["give"]),
             "achievement" if n == 2 => {
                 let v: Vec<&str> = crate::stats::ACHIEVEMENTS.iter().map(|e| e.0).collect();
@@ -1246,6 +1302,7 @@ impl Sim {
                 }
             }
             // CommandMessageRaw: a JSON chat component to a player
+            "scoreboard" => self.scoreboard_command(a, out)?,
             "tellraw" => {
                 if a.len() < 2 {
                     return Err(usage("commands.tellraw.usage"));
@@ -1321,6 +1378,432 @@ impl Sim {
         Ok(())
     }
 
+    /// `CommandScoreboard.processCommand`
+    fn scoreboard_command(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        let eq = |x: &str, y: &str| x.eq_ignore_ascii_case(y);
+        let sub = a.get(1).copied().unwrap_or("");
+        match a.first().copied() {
+            Some(s) if eq(s, "objectives") => {
+                if a.len() == 1 {
+                    return Err(usage("commands.scoreboard.objectives.usage"));
+                }
+                if eq(sub, "list") {
+                    self.sb_list_objectives(out)
+                } else if eq(sub, "add") {
+                    if a.len() < 4 {
+                        return Err(usage("commands.scoreboard.objectives.add.usage"));
+                    }
+                    self.sb_add_objective(a, out)
+                } else if eq(sub, "remove") {
+                    if a.len() != 3 {
+                        return Err(usage("commands.scoreboard.objectives.remove.usage"));
+                    }
+                    self.sb_objective(a[2], false)?;
+                    self.scoreboard.remove_objective(a[2]);
+                    out.push(ChatMsg::tr("commands.scoreboard.objectives.remove.success", vec![a[2].into()]));
+                    Ok(())
+                } else if eq(sub, "setdisplay") {
+                    if a.len() != 3 && a.len() != 4 {
+                        return Err(usage("commands.scoreboard.objectives.setdisplay.usage"));
+                    }
+                    self.sb_set_display(a, out)
+                } else {
+                    Err(usage("commands.scoreboard.objectives.usage"))
+                }
+            }
+            Some(s) if eq(s, "players") => {
+                if a.len() == 1 {
+                    return Err(usage("commands.scoreboard.players.usage"));
+                }
+                if eq(sub, "list") {
+                    if a.len() > 3 {
+                        return Err(usage("commands.scoreboard.players.list.usage"));
+                    }
+                    self.sb_list_players(a, out)
+                } else if eq(sub, "add") || eq(sub, "remove") || eq(sub, "set") {
+                    if a.len() != 5 {
+                        return Err(usage(&format!("commands.scoreboard.players.{}.usage", sub.to_lowercase())));
+                    }
+                    self.sb_set_player(a, out)
+                } else if eq(sub, "reset") {
+                    if a.len() != 3 {
+                        return Err(usage("commands.scoreboard.players.reset.usage"));
+                    }
+                    let p = player_name(a[2]);
+                    self.scoreboard.reset(&p);
+                    out.push(ChatMsg::tr("commands.scoreboard.players.reset.success", vec![p]));
+                    Ok(())
+                } else {
+                    Err(usage("commands.scoreboard.players.usage"))
+                }
+            }
+            Some(s) if eq(s, "teams") => {
+                if a.len() == 1 {
+                    return Err(usage("commands.scoreboard.teams.usage"));
+                }
+                if eq(sub, "list") {
+                    if a.len() > 3 {
+                        return Err(usage("commands.scoreboard.teams.list.usage"));
+                    }
+                    self.sb_list_teams(a, out)
+                } else if eq(sub, "add") {
+                    if a.len() < 3 {
+                        return Err(usage("commands.scoreboard.teams.add.usage"));
+                    }
+                    self.sb_add_team(a, out)
+                } else if eq(sub, "remove") {
+                    if a.len() != 3 {
+                        return Err(usage("commands.scoreboard.teams.remove.usage"));
+                    }
+                    let t = self.sb_team(a[2])?;
+                    self.scoreboard.remove_team(&t);
+                    out.push(ChatMsg::tr("commands.scoreboard.teams.remove.success", vec![t]));
+                    Ok(())
+                } else if eq(sub, "empty") {
+                    if a.len() != 3 {
+                        return Err(usage("commands.scoreboard.teams.empty.usage"));
+                    }
+                    let t = self.sb_team(a[2])?;
+                    let members = self.scoreboard.team(&t).map(|x| x.members.len()).unwrap_or(0);
+                    if members == 0 {
+                        return Err(fail("commands.scoreboard.teams.empty.alreadyEmpty", vec![t]));
+                    }
+                    self.scoreboard.team_mut(&t).unwrap().members.clear();
+                    out.push(ChatMsg::tr(
+                        "commands.scoreboard.teams.empty.success",
+                        vec![members.to_string(), t],
+                    ));
+                    Ok(())
+                } else if eq(sub, "join") {
+                    // the sender (a player) may leave out the names
+                    if a.len() < 3 {
+                        return Err(usage("commands.scoreboard.teams.join.usage"));
+                    }
+                    self.sb_join(a, out)
+                } else if eq(sub, "leave") {
+                    self.sb_leave(a, out)
+                } else if eq(sub, "option") {
+                    if a.len() != 4 && a.len() != 5 {
+                        return Err(usage("commands.scoreboard.teams.option.usage"));
+                    }
+                    self.sb_team_option(a, out)
+                } else {
+                    Err(usage("commands.scoreboard.teams.usage"))
+                }
+            }
+            _ => Err(usage("commands.scoreboard.usage")),
+        }
+    }
+
+    /// `getObjective(name, writable)`
+    fn sb_objective(&self, name: &str, writable: bool) -> Result<crate::scoreboard::Objective, Fail> {
+        let Some(o) = self.scoreboard.objective(name) else {
+            return Err(fail("commands.scoreboard.objectiveNotFound", vec![name.into()]));
+        };
+        if writable && o.read_only() {
+            return Err(fail("commands.scoreboard.objectiveReadOnly", vec![name.into()]));
+        }
+        Ok(o.clone())
+    }
+
+    /// `getTeam`
+    fn sb_team(&self, name: &str) -> Result<String, Fail> {
+        match self.scoreboard.team(name) {
+            Some(t) => Ok(t.name.clone()),
+            None => Err(fail("commands.scoreboard.teamNotFound", vec![name.into()])),
+        }
+    }
+
+    fn sb_list_objectives(&mut self, out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        let list: Vec<crate::scoreboard::Objective> =
+            self.scoreboard.objectives_listed().into_iter().cloned().collect();
+        if list.is_empty() {
+            return Err(fail("commands.scoreboard.objectives.list.empty", vec![]));
+        }
+        let mut head = ChatMsg::tr("commands.scoreboard.objectives.list.count", vec![list.len().to_string()]);
+        head.color = Some('2');
+        out.push(head);
+        for o in list {
+            out.push(ChatMsg::tr(
+                "commands.scoreboard.objectives.list.entry",
+                vec![o.name, o.display, o.criteria],
+            ));
+        }
+        Ok(())
+    }
+
+    fn sb_add_objective(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        let (name, crit) = (a[2], a[3]);
+        if !crate::scoreboard::is_criteria(crit) {
+            return Err(usage_with("commands.scoreboard.objectives.add.wrongType", vec![crit.into()]));
+        }
+        if self.scoreboard.objective(name).is_some() {
+            return Err(fail("commands.scoreboard.objectives.add.alreadyExists", vec![name.into()]));
+        }
+        if name.chars().count() > 16 {
+            return Err(fail("commands.scoreboard.objectives.add.tooLong", vec![name.into(), "16".into()]));
+        }
+        if name.is_empty() {
+            return Err(usage("commands.scoreboard.objectives.add.usage"));
+        }
+        let display = if a.len() > 4 { a[4..].join(" ") } else { String::new() };
+        if display.encode_utf16().count() > 32 {
+            return Err(fail("commands.scoreboard.objectives.add.displayTooLong", vec![display, "32".into()]));
+        }
+        self.scoreboard.add_objective(name, crit);
+        if !display.is_empty() {
+            self.scoreboard.objectives.last_mut().unwrap().display = display;
+        }
+        out.push(ChatMsg::tr("commands.scoreboard.objectives.add.success", vec![name.into()]));
+        Ok(())
+    }
+
+    fn sb_set_display(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        let slot = a[2];
+        let o = if a.len() == 4 { Some(self.sb_objective(a[3], false)?) } else { None };
+        let i = ["list", "sidebar", "belowName"].iter().position(|n| n.eq_ignore_ascii_case(slot));
+        let Some(i) = i else {
+            return Err(fail("commands.scoreboard.objectives.setdisplay.invalidSlot", vec![slot.into()]));
+        };
+        let names = ["list", "sidebar", "belowName"];
+        self.scoreboard.slots[i] = o.as_ref().map(|o| o.name.clone());
+        match o {
+            Some(o) => out.push(ChatMsg::tr(
+                "commands.scoreboard.objectives.setdisplay.successSet",
+                vec![names[i].into(), o.name],
+            )),
+            None => out.push(ChatMsg::tr(
+                "commands.scoreboard.objectives.setdisplay.successCleared",
+                vec![names[i].into()],
+            )),
+        }
+        Ok(())
+    }
+
+    fn sb_list_players(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        if let Some(p) = a.get(2) {
+            let p = player_name(p);
+            let scores: Vec<(String, i32)> = self
+                .scoreboard
+                .scores
+                .iter()
+                .find(|e| e.0 == p)
+                .map(|e| e.1.clone())
+                .unwrap_or_default();
+            if scores.is_empty() {
+                return Err(fail("commands.scoreboard.players.list.player.empty", vec![p]));
+            }
+            let mut head = ChatMsg::tr(
+                "commands.scoreboard.players.list.player.count",
+                vec![scores.len().to_string(), p],
+            );
+            head.color = Some('2');
+            out.push(head);
+            for (o, s) in scores {
+                let display = self.scoreboard.objective(&o).map(|x| x.display.clone()).unwrap_or_default();
+                out.push(ChatMsg::tr(
+                    "commands.scoreboard.players.list.player.entry",
+                    vec![s.to_string(), display, o],
+                ));
+            }
+        } else {
+            let names = self.scoreboard.names();
+            if names.is_empty() {
+                return Err(fail("commands.scoreboard.players.list.empty", vec![]));
+            }
+            let mut head = ChatMsg::tr("commands.scoreboard.players.list.count", vec![names.len().to_string()]);
+            head.color = Some('2');
+            out.push(head);
+            out.push(ChatMsg::tr("%s", vec![join_nice(&names)]));
+        }
+        Ok(())
+    }
+
+    fn sb_set_player(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        let op = a[1].to_lowercase();
+        let p = player_name(a[2]);
+        let o = self.sb_objective(a[3], true)?;
+        let n = if op == "set" {
+            parse_int(a[4], i32::MIN, i32::MAX)?
+        } else {
+            parse_int(a[4], 1, i32::MAX)?
+        };
+        let s = self.scoreboard.score_mut(&p, &o.name);
+        match op.as_str() {
+            "set" => *s = n,
+            "add" => *s = s.wrapping_add(n),
+            _ => *s = s.wrapping_sub(n),
+        }
+        let v = *s;
+        out.push(ChatMsg::tr(
+            "commands.scoreboard.players.set.success",
+            vec![o.name, p, v.to_string()],
+        ));
+        Ok(())
+    }
+
+    fn sb_list_teams(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        if let Some(t) = a.get(2) {
+            let t = self.sb_team(t)?;
+            let members = self.scoreboard.team(&t).unwrap().members_listed();
+            if members.is_empty() {
+                return Err(fail("commands.scoreboard.teams.list.player.empty", vec![t]));
+            }
+            let mut head = ChatMsg::tr(
+                "commands.scoreboard.teams.list.player.count",
+                vec![members.len().to_string(), t],
+            );
+            head.color = Some('2');
+            out.push(head);
+            out.push(ChatMsg::tr("%s", vec![join_nice(&members)]));
+        } else {
+            let teams: Vec<crate::scoreboard::Team> =
+                self.scoreboard.teams_listed().into_iter().cloned().collect();
+            if teams.is_empty() {
+                return Err(fail("commands.scoreboard.teams.list.empty", vec![]));
+            }
+            let mut head = ChatMsg::tr("commands.scoreboard.teams.list.count", vec![teams.len().to_string()]);
+            head.color = Some('2');
+            out.push(head);
+            for t in teams {
+                out.push(ChatMsg::tr(
+                    "commands.scoreboard.teams.list.entry",
+                    vec![t.name, t.display, t.members.len().to_string()],
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn sb_add_team(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        let name = a[2];
+        if self.scoreboard.team(name).is_some() {
+            return Err(fail("commands.scoreboard.teams.add.alreadyExists", vec![name.into()]));
+        }
+        if name.chars().count() > 16 {
+            return Err(fail("commands.scoreboard.teams.add.tooLong", vec![name.into(), "16".into()]));
+        }
+        if name.is_empty() {
+            return Err(usage("commands.scoreboard.teams.add.usage"));
+        }
+        let display = if a.len() > 3 { a[3..].join(" ") } else { String::new() };
+        if display.encode_utf16().count() > 32 {
+            return Err(fail("commands.scoreboard.teams.add.displayTooLong", vec![display, "32".into()]));
+        }
+        let t = self.scoreboard.create_team(name);
+        if !display.is_empty() {
+            t.display = display;
+        }
+        out.push(ChatMsg::tr("commands.scoreboard.teams.add.success", vec![name.into()]));
+        Ok(())
+    }
+
+    /// `joinTeam`: the names that joined, then a failure for the rest.
+    fn sb_join(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        let team = a[2];
+        let names: Vec<String> = if a.len() == 3 {
+            vec![PLAYER_NAME.to_string()]
+        } else {
+            a[3..].iter().map(|s| player_name(s)).collect()
+        };
+        let (mut ok, mut bad): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        for n in names {
+            if self.scoreboard.join(&n, team) {
+                if !ok.contains(&n) {
+                    ok.push(n);
+                }
+            } else if !bad.contains(&n) {
+                bad.push(n);
+            }
+        }
+        // HashSets of the names
+        let (ok, bad) = (hash_set(ok), hash_set(bad));
+        if !ok.is_empty() {
+            out.push(ChatMsg::tr(
+                "commands.scoreboard.teams.join.success",
+                vec![ok.len().to_string(), team.into(), join_nice(&ok)],
+            ));
+        }
+        if !bad.is_empty() {
+            return Err(fail(
+                "commands.scoreboard.teams.join.failure",
+                vec![bad.len().to_string(), team.into(), join_nice(&bad)],
+            ));
+        }
+        Ok(())
+    }
+
+    fn sb_leave(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        let names: Vec<String> = if a.len() == 2 {
+            vec![PLAYER_NAME.to_string()]
+        } else {
+            a[2..].iter().map(|s| player_name(s)).collect()
+        };
+        let (mut ok, mut bad): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        for n in names {
+            if self.scoreboard.leave(&n) {
+                if !ok.contains(&n) {
+                    ok.push(n);
+                }
+            } else if !bad.contains(&n) {
+                bad.push(n);
+            }
+        }
+        let (ok, bad) = (hash_set(ok), hash_set(bad));
+        if !ok.is_empty() {
+            out.push(ChatMsg::tr(
+                "commands.scoreboard.teams.leave.success",
+                vec![ok.len().to_string(), join_nice(&ok)],
+            ));
+        }
+        if !bad.is_empty() {
+            return Err(fail(
+                "commands.scoreboard.teams.leave.failure",
+                vec![bad.len().to_string(), join_nice(&bad)],
+            ));
+        }
+        Ok(())
+    }
+
+    fn sb_team_option(&mut self, a: &[&str], out: &mut Vec<ChatMsg>) -> Result<(), Fail> {
+        let t = self.sb_team(a[2])?;
+        let opt = a[3].to_lowercase();
+        let colours = || {
+            join_nice(&crate::scoreboard::COLORS.iter().map(|c| c.0.to_string()).collect::<Vec<_>>())
+        };
+        let bools = || join_nice(&["true".to_string(), "false".to_string()]);
+        if opt != "color" && opt != "friendlyfire" && opt != "seefriendlyinvisibles" {
+            return Err(usage("commands.scoreboard.teams.option.usage"));
+        }
+        let Some(v) = a.get(4) else {
+            let values = if opt == "color" { colours() } else { bools() };
+            return Err(usage_with("commands.scoreboard.teams.option.noValue", vec![opt, values]));
+        };
+        let team = self.scoreboard.team_mut(&t).unwrap();
+        if opt == "color" {
+            let Some(c) = crate::scoreboard::COLORS.iter().find(|c| c.0 == v.to_lowercase()) else {
+                return Err(usage_with("commands.scoreboard.teams.option.noValue", vec![opt, colours()]));
+            };
+            team.prefix = format!("\u{a7}{}", c.1);
+            team.suffix = "\u{a7}r".into();
+        } else {
+            if !v.eq_ignore_ascii_case("true") && !v.eq_ignore_ascii_case("false") {
+                return Err(usage_with("commands.scoreboard.teams.option.noValue", vec![opt, bools()]));
+            }
+            let on = v.eq_ignore_ascii_case("true");
+            if opt == "friendlyfire" {
+                team.friendly_fire = on;
+            } else {
+                team.see_invisibles = on;
+            }
+        }
+        out.push(ChatMsg::tr(
+            "commands.scoreboard.teams.option.success",
+            vec![opt, t, v.to_string()],
+        ));
+        Ok(())
+    }
+
     /// `EntityList.createEntityFromNBT`, `setLocationAndAngles` at `p`,
     /// `onSpawnWithEgg` for a living entity without a tag, and
     /// `spawnEntityInWorld`.
@@ -1383,6 +1866,15 @@ impl Sim {
             }
         }
     }
+}
+
+/// A `HashSet<String>`'s iteration order.
+fn hash_set(v: Vec<String>) -> Vec<String> {
+    let e: Vec<(String, ())> = v.iter().map(|n| (n.clone(), ())).collect();
+    crate::world::gen::chunk_provider::hash_map_order(&e)
+        .into_iter()
+        .map(|i| v[i].clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -1622,6 +2114,70 @@ mod tests {
         }
         assert!(sent_back, "Return to Sender");
         assert!(sim.mobs.list.iter().find(|m| m.id == g).map_or(true, |m| m.health <= 0.0));
+    }
+
+    /// CommandScoreboard: objectives, scores, teams and the sidebar.
+    #[test]
+    fn scoreboard_command() {
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        let k = |sim: &mut Sim, c: &str| run(sim, c)[0].key.clone();
+        assert_eq!(k(&mut sim, "/scoreboard"), "commands.generic.usage");
+        assert_eq!(k(&mut sim, "/scoreboard objectives list"), "commands.scoreboard.objectives.list.empty");
+        assert_eq!(k(&mut sim, "/scoreboard objectives add k dummy Kill Count"), "commands.scoreboard.objectives.add.success");
+        assert_eq!(sim.scoreboard.objective("k").unwrap().display, "Kill Count");
+        assert_eq!(k(&mut sim, "/scoreboard objectives add k dummy"), "commands.scoreboard.objectives.add.alreadyExists");
+        let m = run(&mut sim, "/scoreboard objectives add h nonsense");
+        assert_eq!(m[0].key, "commands.generic.usage");
+        assert!(m[0].args[0].starts_with("\u{6}commands.scoreboard.objectives.add.wrongType\u{1f}nonsense"));
+        assert_eq!(k(&mut sim, "/scoreboard objectives add h health"), "commands.scoreboard.objectives.add.success");
+        assert_eq!(k(&mut sim, "/scoreboard objectives add seventeen_letters dummy"), "commands.scoreboard.objectives.add.tooLong");
+        let m = run(&mut sim, "/scoreboard objectives list");
+        assert_eq!(m[0].key, "commands.scoreboard.objectives.list.count");
+        assert_eq!(m.len(), 3);
+        assert_eq!(k(&mut sim, "/scoreboard players set Alex k 5"), "commands.scoreboard.players.set.success");
+        assert_eq!(k(&mut sim, "/scoreboard players add @p k 3"), "commands.scoreboard.players.set.success");
+        assert_eq!(k(&mut sim, "/scoreboard players remove Alex k 2"), "commands.scoreboard.players.set.success");
+        assert_eq!(k(&mut sim, "/scoreboard players add Alex k 0"), "commands.generic.num.tooSmall");
+        assert_eq!(k(&mut sim, "/scoreboard players set Alex h 2"), "commands.scoreboard.objectiveReadOnly");
+        assert_eq!(k(&mut sim, "/scoreboard players set Alex q 2"), "commands.scoreboard.objectiveNotFound");
+        assert_eq!(*sim.scoreboard.score_mut("Alex", "k"), 3);
+        assert_eq!(*sim.scoreboard.score_mut(PLAYER_NAME, "k"), 3);
+        let m = run(&mut sim, "/scoreboard players list Alex");
+        assert_eq!(m[0].key, "commands.scoreboard.players.list.player.count");
+        assert_eq!(k(&mut sim, "/scoreboard objectives setdisplay sidebar k"), "commands.scoreboard.objectives.setdisplay.successSet");
+        assert_eq!(k(&mut sim, "/scoreboard objectives setdisplay feet k"), "commands.scoreboard.objectives.setdisplay.invalidSlot");
+        let side = sim.scoreboard.sidebar().expect("a sidebar");
+        assert_eq!(side.title, "Kill Count");
+        assert_eq!(side.rows.len(), 2);
+        assert_eq!(k(&mut sim, "/scoreboard players reset Alex"), "commands.scoreboard.players.reset.success");
+        assert_eq!(sim.scoreboard.sidebar().unwrap().rows.len(), 1);
+        // teams
+        assert_eq!(k(&mut sim, "/scoreboard teams add red Red Team"), "commands.scoreboard.teams.add.success");
+        assert_eq!(k(&mut sim, "/scoreboard teams join red Alex Steve"), "commands.scoreboard.teams.join.success");
+        assert_eq!(k(&mut sim, "/scoreboard teams option red color red"), "commands.scoreboard.teams.option.success");
+        assert_eq!(sim.scoreboard.team("red").unwrap().prefix, "\u{a7}c");
+        let m = run(&mut sim, "/scoreboard teams option red color bold");
+        assert!(m[0].args[0].starts_with("\u{6}commands.scoreboard.teams.option.noValue\u{1f}color\u{1f}"));
+        assert_eq!(k(&mut sim, "/scoreboard teams option red friendlyfire false"), "commands.scoreboard.teams.option.success");
+        assert!(!sim.scoreboard.team("red").unwrap().friendly_fire);
+        assert_eq!(k(&mut sim, "/scoreboard teams leave Alex Nobody"), "commands.scoreboard.teams.leave.success");
+        assert_eq!(k(&mut sim, "/scoreboard teams empty red"), "commands.scoreboard.teams.empty.success");
+        assert_eq!(k(&mut sim, "/scoreboard teams empty red"), "commands.scoreboard.teams.empty.alreadyEmpty");
+        assert_eq!(k(&mut sim, "/scoreboard teams remove red"), "commands.scoreboard.teams.remove.success");
+        assert_eq!(k(&mut sim, "/scoreboard teams list"), "commands.scoreboard.teams.list.empty");
+        assert_eq!(k(&mut sim, "/scoreboard objectives remove k"), "commands.scoreboard.objectives.remove.success");
+        assert!(sim.scoreboard.sidebar().is_none());
+        assert_eq!(tab_complete("/scoreboard ob"), vec!["objectives"]);
+        assert!(tab_complete("/scoreboard objectives add x d").contains(&"dummy".to_string()));
+        assert!(tab_complete("/scoreboard teams option r color gr").contains(&"green".to_string()));
     }
 
     /// CommandSummon (with a JsonToNBT data tag and a mount),

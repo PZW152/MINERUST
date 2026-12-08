@@ -302,6 +302,8 @@ pub enum Event {
     Record([i32; 3], i32),
     /// The player's `EntityFishHook` (position, previous position).
     FishHook(Option<([f64; 3], [f64; 3])>),
+    /// `GuiIngame.renderScoreboard`'s objective, when it changed.
+    Sidebar(Option<crate::scoreboard::Sidebar>),
     /// `EntityTrackerEntry` packets about vehicles: id and packet.
     Vehicles(Vec<(u32, crate::entity::tracker::Packet)>),
     /// `S1CPacketEntityMetadata` of vehicles.
@@ -672,6 +674,12 @@ pub struct Sim {
     announce_dim: bool,
     /// `EntityPlayerMP.statsFile`
     stats_file: crate::stats::StatisticsFile,
+    /// `WorldServer.getScoreboard` (the overworld's, data/scoreboard.dat)
+    pub scoreboard: crate::scoreboard::Scoreboard,
+    /// `EntityPlayerMP.combinedHealth` (-1e8 at first) and the sidebar
+    /// last sent to the client.
+    combined_health: f32,
+    sidebar_sent: Option<Option<crate::scoreboard::Sidebar>>,
     /// `ServerConfigurationManager.initializeConnectionToPlayer` sends the
     /// unlocked achievements on the first tick.
     send_achievements: bool,
@@ -917,6 +925,13 @@ impl Sim {
                 cfg.save_dir.as_deref(),
                 commands::PLAYER_NAME,
             ),
+            scoreboard: cfg
+                .save_dir
+                .as_deref()
+                .map(crate::scoreboard::Scoreboard::load)
+                .unwrap_or_default(),
+            combined_health: -1.0e8,
+            sidebar_sent: None,
             send_achievements: true,
             stats_out: Vec::new(),
             stats_sent_all: false,
@@ -1950,6 +1965,25 @@ impl Sim {
     /// `TileEntityBeacon.updateEntity` every 80 ticks: the pyramid under
     /// it (`updateSegmentColors`), then the powers for the player in range
     /// (`addEffectsToPlayers`); the client gets the beams.
+    /// The scoreboard's share of the player's tick: stat criteria
+    /// (`addStat`), health (`onUpdate`, when health plus absorption
+    /// changes), and the sidebar for the client when it changed.
+    fn tick_scoreboard(&mut self, events: &mut Vec<Event>) {
+        for id in std::mem::take(&mut self.stats_file.bumped) {
+            self.scoreboard.bump(commands::PLAYER_NAME, &id);
+        }
+        let h = self.splayer.living.health + self.splayer.living.absorption;
+        if h != self.combined_health {
+            self.combined_health = h;
+            self.scoreboard.set_health(commands::PLAYER_NAME, h);
+        }
+        let side = self.scoreboard.sidebar();
+        if self.sidebar_sent.as_ref() != Some(&side) {
+            self.sidebar_sent = Some(side.clone());
+            events.push(Event::Sidebar(side));
+        }
+    }
+
     fn tick_beacons(&mut self, events: &mut Vec<Event>) {
         if self.world.total_time % 80 != 0 {
             return;
@@ -2725,6 +2759,8 @@ impl Sim {
             self.stats_file.increase_stat(k, n);
         }
         if self.splayer.dead && !self.was_dead {
+            // EntityPlayerMP.onDeath: deathCount
+            self.scoreboard.bump(commands::PLAYER_NAME, "deathCount");
             self.stats_file.increase_stat("stat.deaths", 1);
             // EntityList.entityEggs' entityKilledByStat
             if let Some(id) = self.splayer.last_attacker_id() {
@@ -2737,6 +2773,7 @@ impl Sim {
         self.was_dead = self.splayer.dead;
         self.tick_leashes();
         self.tick_beacons(events);
+        self.tick_scoreboard(events);
         self.pick_up_arrows(events);
         self.player_events(events);
         if self.play.inv_dirty {
@@ -4693,6 +4730,8 @@ impl Sim {
         }
         // ServerConfigurationManager.writePlayerData → saveStatFile
         self.stats_file.save_stat_file()?;
+        // data/scoreboard.dat (ScoreboardSaveData)
+        self.scoreboard.save(&base)?;
         // Shutdown can apply commands and save before a tick reports changes.
         self.unsaved.extend(self.world.dirty.keys().copied());
         for p in &mut self.parked {
@@ -5801,6 +5840,8 @@ impl Sim {
                     if monster {
                         self.play.achievements.push("achievement.killEnemy");
                     }
+                    // EntityPlayer.addToPlayerScore: totalKillCount
+                    self.scoreboard.bump(commands::PLAYER_NAME, "totalKillCount");
                     self.stats_file.increase_stat("stat.mobKills", 1);
                     let k = format!("stat.killEntity.{}", m.kind.id());
                     self.stats_file.increase_stat(&k, 1);

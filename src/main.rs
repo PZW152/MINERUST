@@ -45,6 +45,7 @@ mod play;
 mod potion;
 mod render;
 mod repair;
+mod scoreboard;
 mod screens;
 mod settings;
 mod shapes;

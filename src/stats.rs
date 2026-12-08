@@ -137,6 +137,9 @@ pub struct StatisticsFile {
     /// Achievements unlocked since the last look, for the chat
     /// (`chat.type.achievement`).
     pub announce: Vec<String>,
+    /// Every `addStat` since the last look: the scoreboard's stat
+    /// criteria add one each (`EntityPlayerMP.addStat`).
+    pub bumped: Vec<String>,
 }
 
 impl StatisticsFile {
@@ -160,6 +163,7 @@ impl StatisticsFile {
             data: Vec::new(),
             dirty: Vec::new(),
             announce: Vec::new(),
+            bumped: Vec::new(),
         };
         s.read_stat_file();
         s
@@ -213,6 +217,7 @@ impl StatisticsFile {
     /// Returns true when the achievement is new, which makes the server send
     /// the dirty statistics (`hasUnsentAchievement`).
     pub fn trigger_achievement(&mut self, id: &str) -> bool {
+        self.bumped.push(id.to_string());
         if !self.can_unlock_achievement(id) {
             return false;
         }
@@ -272,6 +277,7 @@ impl StatisticsFile {
     /// `EntityPlayer.addStat(stat, n)` for a general statistic
     /// (`StatisticsFile.increaseStat`).
     pub fn increase_stat(&mut self, id: &str, n: i32) {
+        self.bumped.push(id.to_string());
         let old = self.write_stat(id);
         self.set(id, old.saturating_add(n));
         if !self.dirty.iter().any(|d| d == id) {
@@ -459,6 +465,7 @@ mod tests {
             data: Vec::new(),
             dirty: Vec::new(),
             announce: Vec::new(),
+            bumped: Vec::new(),
         };
         assert!(!s.trigger_achievement("achievement.mineWood"));
         assert!(s.trigger_achievement(OPEN_INVENTORY));

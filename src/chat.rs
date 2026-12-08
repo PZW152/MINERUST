@@ -56,6 +56,13 @@ fn arg_text(a: &str, lang: &Lang) -> String {
     if let Some(k) = a.strip_prefix('\u{1}') {
         return lang.get(k).to_string();
     }
+    // \u{6}key\u{1f}arg...: a translation with its own arguments
+    if let Some(r) = a.strip_prefix('\u{6}') {
+        let mut parts = r.split('\u{1f}');
+        let key = parts.next().unwrap_or("");
+        let args: Vec<String> = parts.map(|p| arg_text(p, lang)).collect();
+        return lang.format_raw(key, &args);
+    }
     // \u{5}id: Achievement.func_150955_j, "[name]" in green (purple if
     // special)
     if let Some(id) = a.strip_prefix('\u{5}') {

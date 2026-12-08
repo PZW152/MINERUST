@@ -430,6 +430,8 @@ pub struct Game {
     throwables: Vec<([f64; 3], [f64; 3], u16, i32)>,
     /// The player's `EntityFishHook`: position and previous position.
     fish_hook: Option<([f64; 3], [f64; 3])>,
+    /// The scoreboard's sidebar objective (display slot 1).
+    sidebar: Option<crate::scoreboard::Sidebar>,
     /// `EntityBoat`s in the client's world.
     boats: Vec<vehicles::ClientVehicle>,
     /// The player's `ridingEntity`.
@@ -815,6 +817,7 @@ impl Game {
             falling: Vec::new(),
             throwables: Vec::new(),
             fish_hook: None,
+            sidebar: None,
             boats: Vec::new(),
             riding: None,
             record: None,
@@ -1739,6 +1742,7 @@ impl Game {
                 Event::Falling(v) => self.falling = v,
                 Event::Throwables(v) => self.throwables = v,
                 Event::FishHook(v) => self.fish_hook = v,
+                Event::Sidebar(v) => self.sidebar = v,
                 // RenderGlobal.playAuxSFX(1005) -> playRecord
                 Event::Record(p, id) => {
                     const NAMES: [&str; 12] = [
@@ -7389,6 +7393,10 @@ impl Game {
             let a = ((220.0 * f) as i32) as f32 / 255.0;
             ui.rect(0.0, 0.0, ui.w, ui.h, 1052704, a);
         }
+        // GuiIngame.renderScoreboard: the sidebar objective
+        if let Some(sb) = &self.sidebar {
+            draw_sidebar(&mut ui, sb);
+        }
         // GuiIngame: persistantChatGUI.drawChat(updateCounter)
         {
             let st = self.settings();
@@ -8287,5 +8295,36 @@ pub fn push_box_lines(out: &mut Vec<[f32; 3]>, a: [f32; 3], b: [f32; 3]) {
     for (p, q) in [(0, 1), (1, 3), (3, 2), (2, 0), (4, 5), (5, 7), (7, 6), (6, 4), (0, 4), (1, 5), (2, 6), (3, 7)] {
         out.push(c(p));
         out.push(c(q));
+    }
+}
+
+/// `GuiIngame.renderScoreboard`: the rows from the bottom up around the
+/// middle of the right edge, the title above them.
+fn draw_sidebar(ui: &mut crate::gui::Ui, sb: &crate::scoreboard::Sidebar) {
+    let (w, h) = (ui.w as i32, ui.h as i32);
+    let n = sb.rows.len() as i32;
+    let mut widest = ui.text_width(&sb.title) as i32;
+    for (name, score) in &sb.rows {
+        let s = format!("{name}: \u{a7}c{score}");
+        widest = widest.max(ui.text_width(&s) as i32);
+    }
+    let mid = h / 2 + n * 9 / 3;
+    let x = w - widest - 3;
+    let right = w - 3 + 2;
+    for (i, (name, score)) in sb.rows.iter().enumerate() {
+        let k = i as i32 + 1;
+        let y = mid - k * 9;
+        // drawRect(..., 0x50000000)
+        ui.rect((x - 2) as f32, y as f32, (right - x + 2) as f32, 9.0, 0x000000, 0x50 as f32 / 255.0);
+        ui.text(name, x as f32, y as f32, 0xFFFFFF, false);
+        let s = format!("\u{a7}c{score}");
+        let sw = ui.text_width(&s) as i32;
+        ui.text(&s, (right - sw) as f32, y as f32, 0xFFFFFF, false);
+        if k == n {
+            ui.rect((x - 2) as f32, (y - 10) as f32, (right - x + 2) as f32, 9.0, 0x000000, 0x60 as f32 / 255.0);
+            ui.rect((x - 2) as f32, (y - 1) as f32, (right - x + 2) as f32, 1.0, 0x000000, 0x50 as f32 / 255.0);
+            let tw = ui.text_width(&sb.title) as i32;
+            ui.text(&sb.title, (x + widest / 2 - tw / 2) as f32, (y - 9) as f32, 0xFFFFFF, false);
+        }
     }
 }

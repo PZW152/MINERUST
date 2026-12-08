@@ -40,6 +40,11 @@ const GENERAL: &[(&str, Ty)] = &[
     ("stat.treasureFished", Ty::Simple),
 ];
 
+/// One of `StatList.generalStats`.
+pub fn is_general(id: &str) -> bool {
+    GENERAL.iter().any(|g| g.0 == id)
+}
+
 /// `NumberFormat.getIntegerInstance(Locale.US)`
 fn grouped(v: i64) -> String {
     let s = v.abs().to_string();
