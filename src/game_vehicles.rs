@@ -446,8 +446,14 @@ impl Game {
                             light,
                         );
                     }
+                    if b.burning || b.e.fire > 0 {
+                        self.vehicle_fire(out, &b.e, rel, light);
+                    }
                 }
                 Vehicle::Cart(m) => {
+                    if m.burning || m.e.fire > 0 {
+                        self.vehicle_fire(out, &m.e, rel, light);
+                    }
                     let Some(t) = cart_tex else { continue };
                     let brightness = self.light_table[((sky - sub).max(blk)).clamp(0, 15) as usize];
                     let pitch = e.prev_pitch + (e.pitch - e.prev_pitch) * partial;
@@ -505,6 +511,26 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// `Render.doRenderShadowAndFire` for a burning boat or minecart.
+    fn vehicle_fire(
+        &self,
+        out: &mut Vec<Vertex>,
+        e: &crate::entity::base::Ent,
+        rel: [f32; 3],
+        light: [u8; 4],
+    ) {
+        crate::render::entities::on_fire(
+            out,
+            &self.atlas,
+            rel,
+            e.width,
+            e.height,
+            (e.pos[1] - e.bb.min[1]) as f32,
+            self.view_yaw(),
+            light,
+        );
     }
 
     /// `RenderPainting` and `RenderItemFrame` (the frame, then its item).

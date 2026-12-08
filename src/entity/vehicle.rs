@@ -32,6 +32,7 @@ pub enum VMeta {
         hit: i32,
         forward: i32,
         damage: f32,
+        burning: bool,
     },
     Cart(CartMeta),
     /// `EntityItemFrame`: the item (2) and its rotation (3)
@@ -132,6 +133,7 @@ impl Vehicle {
                 hit: b.time_since_hit,
                 forward: b.forward,
                 damage: b.damage,
+                burning: b.e.fire > 0 || b.burning,
             },
             Vehicle::Cart(c) => VMeta::Cart(c.meta()),
             Vehicle::Orb(_) => VMeta::None,
@@ -153,11 +155,13 @@ impl Vehicle {
                     hit,
                     forward,
                     damage,
+                    burning,
                 },
             ) => {
                 b.time_since_hit = hit;
                 b.forward = forward;
                 b.damage = damage;
+                b.burning = burning;
             }
             (Vehicle::Cart(c), VMeta::Cart(m)) => c.set_meta(m),
             (Vehicle::Rocket(r), VMeta::Rocket(item)) => r.item = item,

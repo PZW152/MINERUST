@@ -25,7 +25,7 @@ AI：
 - [ ] 魷魚的移動仍比原版早一個 tick 套用，`inWater` 用的是魷魚自己的判斷箱
 
 生成與狀態：
-- [ ] 火焰彈：只有被玩家打回的火焰彈記得射手是玩家；碰撞不看其他火焰彈（`EntityFireball.canBeCollidedWith` 為真，原版兩顆火焰彈會互撞）；小火焰彈打中礦車與船時沒有點燃它們
+- [ ] 火焰彈：只有被玩家打回的火焰彈記得射手是玩家；碰撞不看其他火焰彈（`EntityFireball.canBeCollidedWith` 為真，原版兩顆火焰彈會互撞）
 - [ ] 殭屍增援的剩餘部分：丟擲物與爆炸造成的傷害還不知道來源實體（`DamageSource.getEntity`，只看攻擊目標）；找生成點時 `checkNoEntityCollision` 只看生物、玩家與船，沒看礦車、點燃的 TNT 與掉落方塊；跟隨距離的 `Random zombie-spawn bonus` 修飾值
 - [ ] `onSpawnWithEgg` 的其餘部分：殭屍的擊退抗性加成、跟隨距離的 `nextGaussian`、
       馬的逐行核對
@@ -72,8 +72,7 @@ AI：
 - [ ] 煙火的剩餘部分：煙火之星圖示的疊色、發射時客戶端也會再播一次升空聲（原版兩邊都播，這裡只播伺服器那次）、`fireworksSpark` 以外的 `EntityFireworkSparkFX` 碰撞細節
 - [ ] 拴繩的剩餘部分：存檔裡牽在玩家手上的 `Leash` 寫 UUID 0（讀回時一律當成玩家）、尋路的 `setAvoidsWater(false)` 只對有任務 AI 的生物有用
 - [ ] 地圖的剩餘部分：只送變動的欄（`MapInfo.dirtyMinY`，目前整張送出）、未載入區塊不會為了地圖而載入
-- [ ] 物品展示框的剩餘部分：著火的箭打中礦車與船時沒有點燃它們（`setFire(5)`，原版之後會被火燒壞）；
-      活塞推動或被方塊壓到時的判定只靠每 100 tick 的 `onValidSurface`（與原版相同，但未逐一比對）
+- [ ] 物品展示框的剩餘部分：活塞推動或被方塊壓到時的判定只靠每 100 tick 的 `onValidSurface`（與原版相同，但未逐一比對）
 - [ ] 命名牌的剩餘部分：名字標籤畫在實體之後而非
       `renderEntities` 當中（只影響與半透明方塊的混色順序）
 - [ ] 物品名稱與說明一律由 `en_US.lang` 取得（藥水前綴與後綴、附魔書等）

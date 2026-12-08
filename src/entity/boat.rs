@@ -47,6 +47,8 @@ pub struct Boat {
     pub e: Ent,
     /// `isBoatEmpty`: on the client, true unless the local player rides it.
     pub empty: bool,
+    /// The client's copy of the burning flag (data watcher 0, flag 0)
+    pub burning: bool,
     /// `speedMultiplier`
     speed: f64,
     /// `boatPosRotationIncrements`
@@ -82,6 +84,7 @@ impl Boat {
             id,
             e,
             empty: true,
+            burning: false,
             speed: 0.07,
             inc: 0,
             target: [0.0; 3],

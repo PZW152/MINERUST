@@ -167,6 +167,8 @@ pub struct CartMeta {
     pub display: Option<(u8, i32, i32)>,
     /// Data watcher 16 of the furnace cart
     pub powered: bool,
+    /// Data watcher 0, flag 0 (`setFlag(0, fire > 0)`): burning
+    pub burning: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -212,6 +214,9 @@ pub struct Minecart {
     pub cmd_output: Option<String>,
     pub cmd_track: bool,
     rail_cooldown: i32,
+    /// The client's copy of the burning flag (`isBurning` on a remote
+    /// world); always false on the server.
+    pub burning: bool,
     // EntityMinecartMobSpawner: its MobSpawnerBaseLogic (mobID, spawnDelay,
     // the settings, and the client's mobRotation / prevMobRotation)
     pub spawn_mob: String,
@@ -262,6 +267,7 @@ impl Minecart {
             cmd_output: None,
             cmd_track: true,
             rail_cooldown: 0,
+            burning: false,
             transfer: -1,
             spawn_mob: "Pig".into(),
             spawn_delay: 20,
@@ -288,6 +294,7 @@ impl Minecart {
             damage: self.damage,
             display: self.display,
             powered: self.powered,
+            burning: self.e.fire > 0 || self.burning,
         }
     }
 
@@ -297,6 +304,7 @@ impl Minecart {
         self.damage = m.damage;
         self.display = m.display;
         self.powered = m.powered;
+        self.burning = m.burning;
     }
 
     /// `getDisplayTile`, `getDisplayTileData`, `getDisplayTileOffset`

@@ -5564,7 +5564,15 @@ impl Sim {
         self.mobs.tick(&mut self.world, &info, &mut out);
         self.mobs.hit_boxes.clear();
         let creative = play.mode == GameMode::Creative;
-        for (id, amount, by_player) in std::mem::take(&mut out.vehicle_hits) {
+        for (id, amount, by_player, fire) in std::mem::take(&mut out.vehicle_hits) {
+            if fire {
+                if let Some(b) = play.vehicles.iter_mut().find(|b| b.v.id() == id) {
+                    let e = b.v.e_mut();
+                    if !e.immune_to_fire {
+                        e.set_fire(5);
+                    }
+                }
+            }
             self.attack_vehicle_by(play, id, amount, 0, by_player.then_some(creative));
         }
         self.stick_wear += std::mem::take(&mut out.stick_wear);

@@ -3375,9 +3375,9 @@ pub struct Outcome {
     /// `World.setEntityState` (`S19PacketEntityStatus`) for the client.
     pub states: Vec<(u32, u8)>,
     /// `attackEntityFrom` on a boat, minecart, painting or item frame
-    /// from an arrow or a thrown thing: its id, the damage, and whether
-    /// the player is behind it.
-    pub vehicle_hits: Vec<(u32, f32, bool)>,
+    /// from an arrow or a thrown thing: its id, the damage, whether the
+    /// player is behind it, and whether it catches fire (`setFire(5)`).
+    pub vehicle_hits: Vec<(u32, f32, bool, bool)>,
     /// What mobs' tasks did to other mobs this tick.
     pub pokes: Vec<(u32, ai::Poke)>,
 }
@@ -3624,7 +3624,7 @@ impl Mobs {
                     // EntityPlayer.attackEntityFrom returns at once for 0
                     Impact::Hurt(Target::Player, _) => {}
                     Impact::Hurt(Target::Other(id), amount) => {
-                        out.vehicle_hits.push((id, amount, t.thrower == Shooter::Player));
+                        out.vehicle_hits.push((id, amount, t.thrower == Shooter::Player, false));
                     }
                     Impact::Chickens(p, yaw, n) => {
                         for _ in 0..n {
@@ -4166,7 +4166,7 @@ impl Mobs {
                         // causeMobDamage(shooter) 8, or magic 5 without one
                         nether::Impact::Other(id) => {
                             let amount = if f.shooter_id() != u32::MAX { 8.0 } else { 5.0 };
-                            out.vehicle_hits.push((id, amount, false));
+                            out.vehicle_hits.push((id, amount, false, false));
                         }
                         nether::Impact::Block(..) => {}
                     }
@@ -4225,7 +4225,8 @@ impl Mobs {
                             }
                         }
                         nether::Impact::Other(id) => {
-                            out.vehicle_hits.push((id, if f.small { 5.0 } else { 6.0 }, f.by_player));
+                            // EntitySmallFireball: setFire(5) after the hit
+                            out.vehicle_hits.push((id, if f.small { 5.0 } else { 6.0 }, f.by_player, f.small));
                         }
                         nether::Impact::Block(c, side) => {
                             if f.small {
@@ -6697,7 +6698,8 @@ fn tick_arrows(
                 // EntityHanging / EntityMinecart / EntityBoat.attackEntityFrom
                 // return true
                 Target::Other(id) => {
-                    out.vehicle_hits.push((id, h.damage as f32, a.shooter == Shooter::Player));
+                    // a burning arrow: setFire(5) first
+                    out.vehicle_hits.push((id, h.damage as f32, a.shooter == Shooter::Player, h.burning));
                     result = Some(true);
                 }
                 Target::Player => {
