@@ -1628,6 +1628,7 @@ fn attack_as_mob(m: &mut Mob, t: Target, v: &View, cx: &mut Cx) {
             | Kind::Silverfish
             | Kind::Enderman
             | Kind::Blaze
+            | Kind::Giant
     ) {
         let creature = match t {
             Target::Player => crate::enchant::Creature::Undefined,
@@ -3400,7 +3401,12 @@ fn build_pet(m: &mut Mob) {
 pub fn uses_old(k: Kind) -> bool {
     matches!(
         k,
-        Kind::Spider | Kind::CaveSpider | Kind::Silverfish | Kind::PigZombie | Kind::Blaze
+        Kind::Spider
+            | Kind::CaveSpider
+            | Kind::Silverfish
+            | Kind::PigZombie
+            | Kind::Blaze
+            | Kind::Giant
     )
 }
 

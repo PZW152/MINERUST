@@ -182,6 +182,7 @@ impl Stats {
                 crate::entity::mob::Kind::Spider => "Player was slain by Spider",
                 crate::entity::mob::Kind::CaveSpider => "Player was slain by Cave Spider",
                 crate::entity::mob::Kind::Silverfish => "Player was slain by Silverfish",
+                crate::entity::mob::Kind::Giant => "Player was slain by Giant",
                 crate::entity::mob::Kind::Witch => "Player was killed by Witch using magic",
                 _ => "Player was slain by a mob",
             },

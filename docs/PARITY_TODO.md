@@ -79,7 +79,7 @@ AI：
 - [ ] 物品名稱與說明一律由 `en_US.lang` 取得（藥水前綴與後綴、附魔書等）
 
 實體：
-- [ ] 凋零怪的剩餘部分：任務 AI（目前手寫：只追玩家，主頭每 40 tick 射擊）；巨人（閃電已完成，客戶端不再自己播雷聲；物品被閃電燒掉還沒做）；（雪人已完成；雪球打中怪物時，怪物還不會把雪人當成仇人，`setRevengeTarget` 只記得玩家）
+- [ ] 凋零怪的剩餘部分：任務 AI（目前手寫：只追玩家，主頭每 40 tick 射擊）；巨人（已完成；閃電已完成，客戶端不再自己播雷聲；物品被閃電燒掉還沒做）；（雪人已完成；雪球打中怪物時，怪物還不會把雪人當成仇人，`setRevengeTarget` 只記得玩家）
 - [ ] 礦車：指令方塊與生怪磚礦車、騎乘中生物的存檔（`Riding`）
 - [ ] 掉落物改為客戶端自行模擬（原版客戶端也跑 `EntityItem.onUpdate`，伺服器每 20 tick 校正）
 
@@ -89,7 +89,7 @@ AI：
       「Taking Inventory」。待做：一般統計尚缺 leaveGame、騎乘距離、殺玩家、用弓箭等間接方式的擊殺、創造模式與非放置類的使用次數、統計頁的欄位排序與圖示說明；成就畫面的滾輪縮放（`GuiAchievements` 已完成，縮放固定為 1）；`/achievement give` 只接受成就，不接受一般統計（`StatList.getOneShotStat`）
 - [ ] 資源包、使用統計（Snooper）、直播畫面
 - [ ] 告示牌的 `§k` 亂碼用自己的亂數，不是 `FontRenderer.fontRandom`；輸入法的候選窗位置（`set_ime_cursor_area`，原版由系統決定，需確認）
-- [ ] 指令：scoreboard、debug、publish；`/summon` 還不能造的實體（拴繩結、巨人、終界之眼）；點燃的 TNT 還不存進區塊；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
+- [ ] 指令：scoreboard、debug、publish；`/summon` 還不能造的實體（拴繩結、終界之眼）；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
 
 系統：
 - [ ] 多人與區域網路（協定 5）

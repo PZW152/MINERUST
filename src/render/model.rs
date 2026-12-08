@@ -593,6 +593,8 @@ fn parts(mv: &MobView, a: &Anim, ticks: f32, layer: u8, partial: f32) -> Vec<Par
         }
         Kind::Zombie if mv.flags & 32 != 0 => zombie_villager(biped(a, false, true), 0.0),
         Kind::Zombie => biped(a, false, true),
+        // RenderGiantZombie: a ModelZombie
+        Kind::Giant => biped(a, false, true),
         Kind::Skeleton => biped(a, mv.variant != 1, true),
         Kind::Creeper => {
             let hr = [a.head_pitch / (180.0 / PI), a.head_yaw / (180.0 / PI), 0.0];
@@ -761,7 +763,7 @@ pub fn texture(kind: Kind, variant: i32, layer: u8) -> &'static str {
             }
         }
         Kind::Chicken => "chicken",
-        Kind::Zombie => "zombie/zombie",
+        Kind::Zombie | Kind::Giant => "zombie/zombie",
         Kind::Skeleton if variant == 1 => "skeleton/wither_skeleton",
         Kind::Skeleton => "skeleton/skeleton",
         Kind::Ghast => {
@@ -1073,6 +1075,8 @@ fn mob_at(
             );
         }
         Kind::Bat => mat = mul(&mat, &super::entities::scale(0.35, 0.35, 0.35)),
+        // RenderGiantZombie.preRenderCallback
+        Kind::Giant => mat = mul(&mat, &super::entities::scale(6.0, 6.0, 6.0)),
         // RenderSkeleton: wither skeletons are 1.2 times larger
         Kind::Skeleton if m.variant == 1 => mat = mul(&mat, &super::entities::scale(1.2, 1.2, 1.2)),
         Kind::Ghast => {

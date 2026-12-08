@@ -53,6 +53,8 @@ pub enum Kind {
     SnowGolem,
     /// `EntityWither`
     Wither,
+    /// `EntityGiantZombie`
+    Giant,
 }
 
 /// What a leashed mob is tied to: the player, or the leash knot on the
@@ -63,7 +65,7 @@ pub enum Leash {
     Knot([i32; 3]),
 }
 
-pub const ALL_KINDS: [Kind; 29] = [
+pub const ALL_KINDS: [Kind; 30] = [
     Kind::Pig,
     Kind::Cow,
     Kind::Sheep,
@@ -93,6 +95,7 @@ pub const ALL_KINDS: [Kind; 29] = [
     Kind::EnderCrystal,
     Kind::SnowGolem,
     Kind::Wither,
+    Kind::Giant,
 ];
 
 impl Kind {
@@ -118,6 +121,8 @@ impl Kind {
             Kind::EnderDragon => (16.0, 8.0),
             Kind::EnderCrystal => (2.0, 2.0),
             Kind::Wither => (0.9, 4.0),
+            // EntityGiantZombie: six times EntityLiving's 0.6 by 1.8
+            Kind::Giant => (0.6 * 6.0, 1.8 * 6.0),
             _ => (0.6, 1.8),
         }
     }
@@ -143,6 +148,7 @@ impl Kind {
             Kind::EnderDragon => 200.0,
             Kind::EnderCrystal => 5.0,
             Kind::Wither => 300.0,
+            Kind::Giant => 100.0,
             _ => 20.0,
         }
     }
@@ -165,6 +171,7 @@ impl Kind {
             Kind::Blaze | Kind::Ghast | Kind::MagmaCube => 0.7,
             Kind::EnderDragon | Kind::EnderCrystal => 0.7,
             Kind::Wither => 0.6,
+            Kind::Giant => 0.5,
         }
     }
     pub fn hostile(self) -> bool {
@@ -184,6 +191,7 @@ impl Kind {
                 | Kind::Blaze
                 | Kind::MagmaCube
                 | Kind::EnderDragon
+                | Kind::Giant
         )
     }
     /// `getCreatureAttribute`
@@ -242,6 +250,7 @@ impl Kind {
                 | Kind::PigZombie
                 | Kind::Blaze
                 | Kind::MagmaCube
+                | Kind::Giant
         )
     }
     pub fn name(self) -> &'static str {
@@ -275,6 +284,7 @@ impl Kind {
             Kind::MagmaCube => "Magma Cube",
             Kind::EnderDragon => "Ender Dragon",
             Kind::EnderCrystal => "Ender Crystal",
+            Kind::Giant => "Giant",
         }
     }
     /// `EntityList` string id.
@@ -309,6 +319,7 @@ impl Kind {
             Kind::MagmaCube => "LavaSlime",
             Kind::EnderDragon => "EnderDragon",
             Kind::EnderCrystal => "EnderCrystal",
+            Kind::Giant => "Giant",
         }
     }
     pub fn from_id(s: &str) -> Option<Kind> {
@@ -323,6 +334,7 @@ impl Kind {
             Kind::Enderman | Kind::IronGolem => 7.0,
             Kind::PigZombie => 5.0,
             Kind::Blaze => 6.0,
+            Kind::Giant => 50.0,
             _ => 2.0,
         }
     }
@@ -2490,6 +2502,10 @@ impl Mob {
         if self.kind == Kind::Silverfish && w.block(x, y - 1, z) == block::STONE {
             return 10.0;
         }
+        // EntityGiantZombie.getBlockPathWeight: toward the light
+        if self.kind == Kind::Giant {
+            return brightness(w, x, y, z) - 0.5;
+        }
         if self.kind.animal() {
             if w.block(x, y - 1, z) == block::GRASS {
                 10.0
@@ -3121,7 +3137,7 @@ impl Mob {
                     living(r, &mut v, id);
                 }
             }
-            Kind::Wither => {}
+            Kind::Wither | Kind::Giant => {}
             // EntitySnowman.dropFewItems: nextInt(16) snowballs
             Kind::SnowGolem => {
                 let n = r.next_int_n(16);
@@ -3420,6 +3436,17 @@ impl Mobs {
         out.extend(self.arrows.iter().filter(|a| here(a.e.pos)).map(|a| a.to_nbt(dim)));
         out.extend(self.throwables.iter().filter(|t| here(t.e.pos)).filter_map(|t| t.to_nbt(dim)));
         out.extend(self.fireballs.iter().filter(|f| here(f.pos)).map(|f| f.to_nbt(dim)));
+        // EntityTNTPrimed.writeEntityToNBT: Fuse
+        for (i, t) in self.tnt.iter().enumerate().filter(|(_, t)| here(t.pos)) {
+            let mut e = crate::entity::base::Ent::new(0.98, 0.98, 0);
+            e.pos = t.pos;
+            e.motion = t.motion;
+            e.on_ground = t.on_ground;
+            let mut v = vec![("id", crate::world::anvil::Nbt::String("PrimedTnt".into()))];
+            v.extend(e.nbt_fields(dim, 0x5400_0000 | i as u32));
+            v.push(("Fuse", crate::world::anvil::Nbt::Byte(t.fuse as i8)));
+            out.push(crate::world::anvil::compound(v));
+        }
         out
     }
 
@@ -3441,6 +3468,15 @@ impl Mobs {
                     }
                     None => Some(false),
                 }
+            }
+            "PrimedTnt" => {
+                let pos = t.list("Pos");
+                let d = |i: usize| match pos.get(i) {
+                    Some(crate::world::anvil::Nbt::Double(v)) => *v,
+                    _ => 0.0,
+                };
+                self.tnt_from_nbt(t, [d(0), d(1), d(2)]);
+                Some(true)
             }
             "Fireball" | "SmallFireball" | "WitherSkull" => match nether::Fireball::from_nbt(t) {
                 Some(f) => {
@@ -5538,6 +5574,8 @@ pub fn hurt_sound(k: Kind) -> &'static str {
         Kind::EnderDragon => "mob.enderdragon.hit",
         Kind::EnderCrystal | Kind::SnowGolem => "",
         Kind::Wither => "mob.wither.hurt",
+        // EntityMob.getHurtSound
+        Kind::Giant => "game.hostile.hurt",
     }
 }
 
@@ -5568,6 +5606,7 @@ pub fn death_sound(k: Kind) -> &'static str {
         Kind::MagmaCube => "mob.slime.small",
         Kind::EnderDragon => "mob.enderdragon.end",
         Kind::Wither => "mob.wither.death",
+        Kind::Giant => "game.hostile.die",
         Kind::EnderCrystal | Kind::SnowGolem => "",
     }
 }
@@ -5615,7 +5654,8 @@ pub fn idle_sound(k: Kind) -> Option<&'static str> {
         | Kind::IronGolem
         | Kind::MagmaCube
         | Kind::EnderCrystal
-        | Kind::SnowGolem => return None,
+        | Kind::SnowGolem
+        | Kind::Giant => return None,
         Kind::Wither => "mob.wither.idle",
     })
 }

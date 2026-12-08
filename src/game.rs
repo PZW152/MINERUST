@@ -6607,6 +6607,8 @@ impl Game {
                     // RenderVillager.preRenderCallback
                     Kind::Villager if m.flags & 16 != 0 => 0.25,
                     Kind::EnderCrystal => 0.0,
+                    // new RenderGiantZombie(model, 0.5, 6): 0.5 * 6
+                    Kind::Giant => 3.0,
                     _ => 0.5,
                 };
                 // EntityLiving.isChild halves it
