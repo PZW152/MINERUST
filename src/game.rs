@@ -7474,6 +7474,37 @@ impl Game {
         let ui_verts = ui.v;
         // RenderGlobal.drawSelectionBox: getSelectedBoundingBoxFromPool
         // (EntityRenderer.renderWorld skips it while F1 hides the GUI)
+        // F3+B for the other entities: (prev, pos, partial, width, height)
+        if self.hitboxes {
+            let sp = self.server_partial() as f64;
+            let cp = partial as f64;
+            let mut list: Vec<([f64; 3], [f64; 3], f64, f32, f32)> = Vec::new();
+            for i in &self.items {
+                list.push((i.prev, i.pos, sp, 0.25, 0.25));
+            }
+            for a in &self.arrows {
+                list.push((a.prev, a.pos, sp, 0.5, 0.5));
+            }
+            for t in &self.tnt {
+                list.push((t.1, t.0, sp, 0.98, 0.98));
+            }
+            for f in &self.falling {
+                list.push((f.prev, f.pos, sp, 0.98, 0.98));
+            }
+            for c in &self.boats {
+                let e = c.v.e();
+                list.push((e.prev, e.pos, cp, e.width, e.height));
+            }
+            for (prev, pos, t, w, h) in list {
+                let r = |i: usize| (prev[i] + (pos[i] - prev[i]) * t - eye[i]) as f32;
+                let (x, y, z) = (r(0), r(1), r(2));
+                if x * x + z * z > (rd * 16.0) * (rd * 16.0) {
+                    continue;
+                }
+                let hw = w / 2.0;
+                push_box_lines(&mut hitbox_lines, [x - hw, y, z - hw], [x + hw, y + h, z + hw]);
+            }
+        }
         let outline = if self.screen == Screen::Playing && !self.hide_gui {
             self.selected.map(|(p, _)| {
                 let w = &self.world;

@@ -9,7 +9,8 @@
 
 ## 2026-11-30
 
-- F3+B shows mob hitboxes, a white box of the entity's width and height (RenderManager.renderDebugBoundingBox), not for invisible mobs
+- F3+B hitboxes also on dropped items, arrows, primed TNT, falling blocks, boats and minecarts
+- `c3c772f` - F3+B shows mob hitboxes, a white box of the entity's width and height (RenderManager.renderDebugBoundingBox), not for invisible mobs
 - `fad913f` - F3+H advanced tooltips (the item id after the name, `#0035/14`; maps say "Scaling at 1:N"; dyed leather shows `Color: #RRGGBB`), F3+P and pausing when the window loses focus for half a second (pauseOnLostFocus); firework rockets and stars list their flight, shape, colours, fade, trail and twinkle in the tooltip (ItemFirework / ItemFireworkCharge.addInformation)
 - `8d38ac1` - A chest, furnace, dispenser, dropper, hopper or brewing stand blown up by TNT or a creeper spills what it held (it was lost with the block), a jukebox its record; broken by hand or blown up, their stacks fly out in pieces of 10 to 30 with a little upward throw, as BlockChest.breakBlock does (they dropped whole, like a mined block)
 - `5f39f6a` - Glass bottles fill with water from a river, sea or any water block (ItemGlassBottle.onItemRightClick; only cauldrons filled them), the water staying
