@@ -2522,6 +2522,49 @@ mod tests {
         assert_eq!(t.list("SpawnPotentials").len(), 1);
     }
 
+    /// A spawner of something that is not a mob: no getCanSpawnHere, put
+    /// in the world only with SpawnData; up to maxNearbyEntities of it.
+    #[test]
+    fn spawner_makes_lit_tnt() {
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        for _ in 0..20 {
+            sim.step(&[], &mut Vec::new());
+        }
+        crate::gamerules::set("mobGriefing", "false");
+        let p = sim.play.player.0;
+        let b = [p[0].floor() as i32 + 2, p[1].floor() as i32 + 2, p[2].floor() as i32];
+        let c = format!(
+            "/setblock {} {} {} mob_spawner 0 replace {{EntityId:PrimedTnt,SpawnData:{{Fuse:200}},Delay:0,MinSpawnDelay:1,MaxSpawnDelay:2,SpawnCount:3,MaxNearbyEntities:5,RequiredPlayerRange:16}}",
+            b[0], b[1], b[2]
+        );
+        assert_eq!(run(&mut sim, &c)[0].key, "commands.setblock.success");
+        let mut ev = Vec::new();
+        for _ in 0..12 {
+            sim.step(&[], &mut ev);
+        }
+        // three, then two more up to the five allowed nearby
+        assert_eq!(sim.mobs.tnt.len(), 5);
+        assert!(sim.mobs.tnt.iter().all(|t| t.fuse > 150));
+        // no SpawnData: the event, but nothing in the world
+        let far = [b[0], b[1], b[2] + 1];
+        let c = format!("/setblock {} {} {} mob_spawner 0 replace {{EntityId:Item,Delay:0}}", far[0], far[1], far[2]);
+        run(&mut sim, &c);
+        let items = sim.play.items.len();
+        for _ in 0..3 {
+            sim.step(&[], &mut ev);
+        }
+        assert_eq!(sim.play.items.len(), items);
+        assert!(matches!(sim.play.tiles.get(&far), Some(crate::play::Tile::Spawner { delay, .. }) if *delay > 0));
+    }
+
     #[test]
     fn spawner_from_setblock_counts_down() {
         use crate::play::Tile;

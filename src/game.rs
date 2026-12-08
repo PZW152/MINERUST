@@ -6606,6 +6606,17 @@ impl Game {
                 self.world.light(false, s.pos[0], s.pos[1], s.pos[2]),
             );
             let light = [(blk << 4) as u8, (sky << 4) as u8, 0, 0];
+            let v = match v {
+                crate::sim::CageView::Mob(v) => v,
+                crate::sim::CageView::Tnt(fuse) => {
+                    entities::primed_tnt_in(&mut dynamic, &self.atlas, &mat, *fuse, partial, light);
+                    continue;
+                }
+                crate::sim::CageView::Block(id, meta) => {
+                    entities::falling_block_in(&mut dynamic, &self.atlas, &mat, *id, *meta, light);
+                    continue;
+                }
+            };
             crate::render::model::mob_in(
                 &mut dynamic,
                 &mut translucent,
@@ -8598,7 +8609,7 @@ fn strip_codes(s: &str) -> String {
 /// A spawner as the client keeps it.
 struct ClientSpawner {
     pos: [i32; 3],
-    view: Option<Box<crate::sim::MobView>>,
+    view: Option<crate::sim::CageView>,
     delay: i32,
     rot: f64,
     prev_rot: f64,

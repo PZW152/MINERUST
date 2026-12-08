@@ -812,8 +812,14 @@ pub fn primed_tnt(
     light: (i32, i32),
 ) {
     let l = light_bytes(light.0, light.1);
+    primed_tnt_in(out, atlas, &translate(centre[0], centre[1], centre[2]), fuse, partial, l);
+}
+
+/// `RenderTNTPrimed.doRender` under the given transform (the centre at its
+/// origin): also the little one in a spawner's cage.
+pub fn primed_tnt_in(out: &mut Vec<Vertex>, atlas: &Atlas, base: &Mat4, fuse: i32, partial: f32, l: [u8; 4]) {
     let left = fuse as f32 - partial + 1.0;
-    let mut m = translate(centre[0], centre[1], centre[2]);
+    let mut m = *base;
     if left < 10.0 {
         let mut f = (1.0 - left / 10.0).clamp(0.0, 1.0);
         f *= f;
@@ -838,6 +844,13 @@ pub fn primed_tnt(
             v.light = [240, 240, 0, 0];
         }
     }
+}
+
+/// `RenderFallingBlock.doRender` under the given transform: the block
+/// centred on its origin.
+pub fn falling_block_in(out: &mut Vec<Vertex>, atlas: &Atlas, base: &Mat4, id: u8, meta: u8, l: [u8; 4]) {
+    let m = mul(base, &translate(-0.5, -0.5, -0.5));
+    block_cube(out, atlas, id, meta as i32, &m, l, 1.0);
 }
 
 pub fn item_entity(

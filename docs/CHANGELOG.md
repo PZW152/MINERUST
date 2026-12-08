@@ -9,7 +9,8 @@
 
 ## 2026-11-30
 
-- Ghast fireballs can be sent back with an arrow or a snowball, or by another fireball: the ball turns along the look of whoever is behind the hit and becomes theirs (EntityFireball.attackEntityFrom, canBeCollidedWith)
+- Spawners make things that are not mobs: lit TNT, falling blocks, items, minecarts, arrows and the rest of EntityList, put in the world when SpawnData gives their data, and counted against MaxNearbyEntities by their own kind; the cage shows a little TNT or block for those (getEntityToRender)
+- `d67aa31` - Ghast fireballs can be sent back with an arrow or a snowball, or by another fireball: the ball turns along the look of whoever is behind the hit and becomes theirs (EntityFireball.attackEntityFrom, canBeCollidedWith)
 - `179c0c3` - Skulls can be stood on: their collision box is the head-sized box on the floor or against the wall (BlockSkull.getCollisionBoundingBoxFromPool)
 - `91ede08` - Named containers keep their custom name: a chest, furnace, brewing stand, beacon, dispenser, dropper, hopper or enchanting table placed from a renamed item shows that name as its window title and saves it as CustomName; a renamed command block names its sender
 - `4618cf1` - Boats and minecarts catch fire from a burning arrow or a blaze's fireball (setFire(5)), take the burn damage like any entity, and are drawn in flames while they burn (the burning flag goes to the client; also for ones set alight by lava or summoned with Fire)

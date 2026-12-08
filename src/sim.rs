@@ -315,7 +315,7 @@ pub enum Event {
     OpenCommandBlock(CmdTarget, String, Option<String>),
     /// The spawners near the player and what turns in each
     /// (`getEntityToRender`), when the set changed.
-    Spawners(Vec<([i32; 3], Option<Box<MobView>>)>),
+    Spawners(Vec<([i32; 3], Option<CageView>)>),
     /// A spawner's `playAuxSFX(2004)` (a mob came out) or its
     /// `resetTimer` block event (1: the client's delay goes to the minimum).
     SpawnerEvent([i32; 3], i32, i32),
@@ -678,6 +678,60 @@ pub struct Start {
     pub stats: Option<String>,
 }
 
+/// What turns in a spawner's cage (`MobSpawnerBaseLogic.getEntityToRender`)
+pub enum CageView {
+    Mob(Box<MobView>),
+    /// `EntityTNTPrimed` with its `Fuse`
+    Tnt(i32),
+    /// `EntityFallingBlock`: the block and its metadata
+    Block(u8, u8),
+}
+
+/// The part of `SpawnData` the cage shows: the TNT's fuse, or the falling
+/// block (`TileID` or `Tile`, sand for air) and its `Data`.
+fn cage_key(name: &str, data: Option<&crate::world::anvil::Nbt>) -> [i32; 2] {
+    let int = |k: &str| data.and_then(|d| d.int(k)).unwrap_or(0) as i32;
+    match name {
+        "PrimedTnt" => [int("Fuse"), 0],
+        "FallingSand" => {
+            let has_id = data.is_some_and(|d| d.int("TileID").is_some());
+            let mut id = if has_id { int("TileID") } else { int("Tile") & 255 };
+            if !(1..=255).contains(&id) || crate::block::info(id as u8).material == crate::block::Material::Air {
+                id = crate::block::SAND as i32;
+            }
+            [id, int("Data") & 15]
+        }
+        _ => [0, 0],
+    }
+}
+
+/// `EntityList` names a spawner can make that are not mobs (eggs are not
+/// in the list; Painting, ItemFrame and LeashKnot need a block to hang on)
+const SPAWNER_OTHERS: [&str; 22] = [
+    "Item",
+    "XPOrb",
+    "Arrow",
+    "Snowball",
+    "Fireball",
+    "SmallFireball",
+    "ThrownEnderpearl",
+    "EyeOfEnderSignal",
+    "ThrownPotion",
+    "ThrownExpBottle",
+    "WitherSkull",
+    "PrimedTnt",
+    "FallingSand",
+    "FireworksRocketEntity",
+    "Boat",
+    "MinecartRideable",
+    "MinecartChest",
+    "MinecartFurnace",
+    "MinecartTNT",
+    "MinecartHopper",
+    "MinecartSpawner",
+    "MinecartCommandBlock",
+];
+
 pub struct Sim {
     pub world: ServerWorld,
     centre: (i32, i32),
@@ -821,7 +875,7 @@ pub struct Sim {
     pub(crate) cart_commands_due: Vec<u32>,
     pub(crate) open_command_cart: Option<u32>,
     /// The spawners last sent to the client.
-    spawners_sent: Vec<([i32; 3], String)>,
+    spawners_sent: Vec<([i32; 3], String, [i32; 2])>,
     /// The command block running a command (`ICommandSender`): its
     /// position and name.
     pub(crate) cmd_sender: Option<([i32; 3], String)>,
@@ -2161,20 +2215,24 @@ impl Sim {
         use crate::entity::mob::Kind;
         use crate::play::Tile;
         let feet = self.play.player.0;
-        let mut spawners: Vec<([i32; 3], String)> = self
+        let mut spawners: Vec<([i32; 3], String, [i32; 2])> = self
             .play
             .tiles
             .iter()
             .filter_map(|(p, t)| match t {
-                Tile::Spawner { mob, extra, .. } => Some((*p, extra.name(mob).to_string())),
+                Tile::Spawner { mob, extra, .. } => {
+                    let name = extra.name(mob).to_string();
+                    let key = cage_key(&name, extra.data.as_ref().map(|d| &d.1));
+                    Some((*p, name, key))
+                }
                 _ => None,
             })
             .collect();
         spawners.sort();
         // the client's TileEntityMobSpawner for the ones in sight
-        let near: Vec<([i32; 3], String)> = spawners
+        let near: Vec<([i32; 3], String, [i32; 2])> = spawners
             .iter()
-            .filter(|(p, _)| {
+            .filter(|(p, _, _)| {
                 self.world.peek_block(p[0], p[1], p[2]) == crate::block::MOB_SPAWNER
                     && (p[0] as f64 - feet[0]).abs() < 160.0
                     && (p[2] as f64 - feet[2]).abs() < 160.0
@@ -2184,17 +2242,23 @@ impl Sim {
         if near != self.spawners_sent {
             let list = near
                 .iter()
-                .map(|(p, mob)| {
-                    let view = Kind::from_id(mob).map(|k| {
-                        Box::new(mob_view(&crate::entity::mob::Mob::new(0, k, [0.0; 3], 0.0, 0)))
-                    });
+                .map(|(p, mob, key)| {
+                    // getEntityToRender: the mob, or the TNT or block
+                    // RenderTNTPrimed / RenderFallingBlock draw
+                    let view = match mob.as_str() {
+                        "PrimedTnt" => Some(CageView::Tnt(key[0])),
+                        "FallingSand" => Some(CageView::Block(key[0] as u8, key[1] as u8)),
+                        _ => Kind::from_id(mob).map(|k| {
+                            CageView::Mob(Box::new(mob_view(&crate::entity::mob::Mob::new(0, k, [0.0; 3], 0.0, 0))))
+                        }),
+                    };
                     (*p, view)
                 })
                 .collect();
             events.push(Event::Spawners(list));
             self.spawners_sent = near;
         }
-        for (p, _) in spawners {
+        for (p, _, _) in spawners {
             if self.world.peek_block(p[0], p[1], p[2]) != crate::block::MOB_SPAWNER {
                 continue;
             }
@@ -2286,9 +2350,52 @@ impl Sim {
             } else {
                 let mut spawned = false;
                 let mut stop = false;
-                // EntityList.createEntityByName: only mobs here
+                // EntityList.createEntityByName
                 let name = extra.name(mob).to_string();
-                if let Some(kind) = Kind::from_id(&name) {
+                let kind = Kind::from_id(&name);
+                if kind.is_none() && SPAWNER_OTHERS.contains(&name.as_str()) {
+                    // not an EntityLiving: no getCanSpawnHere, and spawnEntity
+                    // puts it in the world only with a randomEntity
+                    // (SpawnData or SpawnPotentials)
+                    for _ in 0..count {
+                        let e = (spread * 2) as f64;
+                        let (lo, hi) = (
+                            [p[0] as f64 - e, p[1] as f64 - 4.0, p[2] as f64 - e],
+                            [(p[0] + 1) as f64 + e, (p[1] + 1) as f64 + 4.0, (p[2] + 1) as f64 + e],
+                        );
+                        if self.count_entities_named(&name, lo, hi) >= max_near {
+                            delay = reset(&mut rnd, extra, events);
+                            stop = true;
+                            break;
+                        }
+                        let x = p[0] as f64 + (rnd.next_double() - rnd.next_double()) * spread as f64;
+                        let y = (p[1] + rnd.next_int_n(3) - 1) as f64;
+                        let z = p[2] as f64 + (rnd.next_double() - rnd.next_double()) * spread as f64;
+                        let yaw = rnd.next_float() * 360.0;
+                        if let Some((ty, data)) = &extra.data {
+                            let mut tag = crate::world::anvil::compound(vec![
+                                ("id", crate::world::anvil::Nbt::String(ty.clone())),
+                                (
+                                    "Rotation",
+                                    crate::world::anvil::Nbt::List(
+                                        5,
+                                        vec![crate::world::anvil::Nbt::Float(yaw), crate::world::anvil::Nbt::Float(0.0)],
+                                    ),
+                                ),
+                            ]);
+                            if let crate::world::anvil::Nbt::Compound(v) = data {
+                                for (k, val) in v {
+                                    tag.set(k, val.clone());
+                                }
+                            }
+                            self.world.rand = rnd;
+                            self.summon_chain(&tag, [x, y, z], false);
+                            rnd = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
+                        }
+                        events.push(Event::SpawnerEvent(p, 0, 0));
+                        spawned = true;
+                    }
+                } else if let Some(kind) = kind {
                     for _ in 0..count {
                         // getEntitiesWithinAABB(class, box.expand(range * 2, 4, range * 2))
                         let e = (spread * 2) as f64;
@@ -2371,6 +2478,65 @@ impl Sim {
             self.world.rand = rnd;
             delay
         }
+    }
+
+    /// `getEntitiesWithinAABB(entity.getClass(), box)` for a spawner of
+    /// something that is not a mob: how many of that kind are in the box.
+    fn count_entities_named(&self, name: &str, lo: [f64; 3], hi: [f64; 3]) -> i32 {
+        use crate::entity::player::Aabb;
+        let inside = |b: &Aabb| (0..3).all(|a| b.min[a] < hi[a] && b.max[a] > lo[a]);
+        let sized = |p: [f64; 3], w: f64| Aabb {
+            min: [p[0] - w / 2.0, p[1] - w / 2.0, p[2] - w / 2.0],
+            max: [p[0] + w / 2.0, p[1] + w / 2.0, p[2] + w / 2.0],
+        };
+        use crate::entity::throwable::Kind as TK;
+        let n = match name {
+            "Item" => self.play.items.iter().filter(|i| inside(&i.e.bb)).count(),
+            "FallingSand" => self.play.falling.iter().filter(|f| inside(&f.e.bb)).count(),
+            "XPOrb" => self
+                .play
+                .orbs
+                .iter()
+                .filter(|o| inside(&sized(o.0, 0.5)))
+                .count(),
+            "PrimedTnt" => self.mobs.tnt.iter().filter(|t| inside(&sized(t.pos, 0.98))).count(),
+            "Arrow" => self.mobs.arrows.iter().filter(|a| inside(&a.e.bb)).count(),
+            "Snowball" | "ThrownEnderpearl" | "ThrownPotion" | "ThrownExpBottle" => self
+                .mobs
+                .throwables
+                .iter()
+                .filter(|t| {
+                    let k = match t.kind {
+                        TK::Snowball => "Snowball",
+                        TK::EnderPearl => "ThrownEnderpearl",
+                        TK::Potion(_) => "ThrownPotion",
+                        TK::ExpBottle => "ThrownExpBottle",
+                        TK::Egg => "",
+                    };
+                    k == name && inside(&t.e.bb)
+                })
+                .count(),
+            // EntityFireball takes in all three
+            "Fireball" | "SmallFireball" | "WitherSkull" => self
+                .mobs
+                .fireballs
+                .iter()
+                .filter(|f| match name {
+                    "Fireball" => !f.small && f.wither == 0,
+                    "SmallFireball" => f.small,
+                    _ => f.wither > 0,
+                })
+                .filter(|f| inside(&f.bb()))
+                .count(),
+            _ => self
+                .play
+                .vehicles
+                .iter()
+                .filter(|b| !b.v.dead() && inside(&b.v.e().bb))
+                .filter(|b| b.to_nbt(self.dim).string("id") == Some(name))
+                .count(),
+        };
+        n as i32
     }
 
     /// The scoreboard's share of the player's tick: stat criteria
