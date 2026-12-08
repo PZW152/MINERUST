@@ -702,6 +702,11 @@ pub struct Sim {
     next_fireball: u32,
     /// `ridingEntity` of the player: a boat's id.
     riding: Option<u32>,
+    /// `Riding` from the player's saved data, made into an entity on the
+    /// first tick (`ServerConfigurationManager.initializeConnectionToPlayer`),
+    /// and the one to mount once the client knows it
+    saved_mount: Option<crate::world::anvil::Nbt>,
+    pending_mount: Option<u32>,
     /// `EntityPlayer.playerLocation` while sleeping, `sleepTimer`, and the
     /// bed that is the spawn point (`spawnChunk`).
     sleeping: Option<[i32; 3]>,
@@ -1010,6 +1015,8 @@ impl Sim {
             vehicle_sounds: Vec::new(),
             next_fireball: 0,
             riding: None,
+            saved_mount: None,
+            pending_mount: None,
             sleeping: None,
             sleep_timer: 0,
             bed_spawn: None,
@@ -2701,6 +2708,38 @@ impl Sim {
             ));
         }
         self.server_ticks += 1;
+        // the saved mount: createEntityFromNBT and spawnEntityInWorld at
+        // login, then mountEntity (here once the client has had a second
+        // to learn of it)
+        if let Some(t) = self.saved_mount.take() {
+            let play = &mut self.play;
+            let mut made_vehicle = |t: &crate::world::anvil::Nbt| {
+                play.vehicle_from_nbt(t).then(|| {
+                    let v = &mut play.vehicles.last_mut().unwrap().v;
+                    v.set_ridden(true);
+                    v.id()
+                })
+            };
+            self.pending_mount = match made_vehicle(&t) {
+                Some(id) => {
+                    // mounted below, so not ridden yet
+                    if let Some(b) = self.play.vehicles.last_mut() {
+                        b.v.set_ridden(false);
+                    }
+                    Some(id)
+                }
+                None => self.mobs.from_nbt_with_mounts(&t, &mut made_vehicle),
+            };
+        }
+        if self.server_ticks >= 20 {
+            if let Some(id) = self.pending_mount.take() {
+                if self.mobs.list.iter().any(|m| m.id == id) {
+                    self.mount_mob(id);
+                } else {
+                    self.mount(id);
+                }
+            }
+        }
         let sp = self.spawn.map(|v| v.floor() as i32);
         if self.sent_spawn != Some(sp) {
             self.sent_spawn = Some(sp);
@@ -3421,6 +3460,7 @@ impl Sim {
             if let Some(ab) = p.get("abilities") {
                 flying = ab.int("flying").unwrap_or(0) != 0;
             }
+            self.saved_mount = p.get("Riding").cloned();
         }
         self.player = Some((pos, rot, flying));
         Start {
@@ -3446,12 +3486,13 @@ impl Sim {
         let tiles = play.tiles_nbt(cx, cz);
         // a boat or minecart a mob sits in is saved under the mob's Riding
         // (writeToNBTOptional: nothing while riddenByEntity is set)
-        let ridden: std::collections::HashSet<u32> = mobs
+        let mut ridden: std::collections::HashSet<u32> = mobs
             .list
             .iter()
             .filter(|m| m.health > 0.0)
             .filter_map(|m| m.riding)
             .collect();
+        ridden.extend(play.player_mount);
         let vehicle = |id: u32| {
             play.vehicles
                 .iter()
@@ -3463,6 +3504,7 @@ impl Sim {
             .iter()
             .filter(|m| {
                 m.health > 0.0
+                    && play.player_mount != Some(m.id)
                     && (m.pos[0].floor() as i32) >> 4 == cx
                     && (m.pos[2].floor() as i32) >> 4 == cz
             })
@@ -3586,6 +3628,7 @@ impl Sim {
             .filter(|k| k.0 == self.dim)
             .map(|k| (k.1, k.2))
             .collect();
+        self.play.player_mount = self.riding.filter(|_| !self.splayer.dead);
         Self::save_anvil_world(
             &mut self.world,
             &self.play,
@@ -3707,6 +3750,29 @@ impl Sim {
         );
         player.set("abilities", ab);
         player.set("playerGameType", Nbt::Int(own));
+        // Entity.writeToNBT: ridingEntity.writeMountToNBT under Riding
+        let mount = self.play.player_mount.and_then(|id| {
+            let dim = self.dim;
+            let vehicle = |vid: u32| {
+                self.play
+                    .vehicles
+                    .iter()
+                    .find(|b| b.v.id() == vid && !b.v.dead())
+                    .map(|b| b.to_nbt(dim))
+            };
+            match self.mobs.list.iter().find(|m| m.id == id && m.health > 0.0) {
+                Some(m) => self.mobs.to_nbt_with_mounts(m, &vehicle),
+                None => vehicle(id),
+            }
+        });
+        match mount {
+            Some(t) => player.set("Riding", t),
+            None => {
+                if let Nbt::Compound(v) = &mut player {
+                    v.retain(|(k, _)| k != "Riding");
+                }
+            }
+        }
         d.set("Player", player);
         d.set("initialized", Nbt::Byte(1));
         d.set(
@@ -12241,6 +12307,68 @@ mod tests {
         assert!(sim.mobs.list.iter().any(
             |m| m.kind == crate::entity::mob::Kind::Cow && (m.pos[0] - mob_pos[0]).abs() < 2.0
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The player's minecart is saved under the player's Riding (not in
+    /// its chunk) and the player sits in it again after loading.
+    #[test]
+    fn player_mount_saved_with_player() {
+        use crate::world::anvil::{compound, Nbt};
+        let dir = std::env::temp_dir().join(format!("minerust-anvilride-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = compound(vec![(
+            "Data",
+            compound(vec![
+                ("RandomSeed", Nbt::Long(77)),
+                ("SpawnX", Nbt::Int(0)),
+                ("SpawnY", Nbt::Int(80)),
+                ("SpawnZ", Nbt::Int(0)),
+                ("GameType", Nbt::Int(1)),
+            ]),
+        )]);
+        crate::world::anvil::write_level_dat(&dir, &root).unwrap();
+        let cfg = SimConfig {
+            seed: 0,
+            view: 2,
+            save_dir: Some(dir.clone()),
+            start_time: 0,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let carts = |sim: &Sim| {
+            sim.play
+                .vehicles
+                .iter()
+                .filter(|b| matches!(b.v, crate::entity::vehicle::Vehicle::Cart(_)))
+                .map(|b| b.v.id())
+                .collect::<Vec<_>>()
+        };
+        {
+            let (mut sim, _) = Sim::new(&cfg);
+            let mut ev = Vec::new();
+            for _ in 0..30 {
+                sim.step(&[], &mut ev);
+            }
+            sim.step(&[Command::Chat("/summon MinecartRideable ~ ~ ~".into())], &mut ev);
+            let id = carts(&sim)[0];
+            sim.mount(id);
+            sim.step(&[], &mut ev);
+            assert_eq!(sim.riding, Some(id));
+            sim.save().unwrap();
+            let level = crate::world::anvil::read_level_dat(&dir).unwrap();
+            let p = level.get("Data").and_then(|d| d.get("Player")).unwrap();
+            assert_eq!(p.get("Riding").and_then(|r| r.string("id")), Some("MinecartRideable"));
+        }
+        let (mut sim, _) = Sim::new(&cfg);
+        let mut ev = Vec::new();
+        for _ in 0..30 {
+            sim.step(&[], &mut ev);
+        }
+        let c = carts(&sim);
+        assert_eq!(c.len(), 1, "one cart, from the player's data");
+        assert_eq!(sim.riding, Some(c[0]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

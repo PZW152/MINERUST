@@ -226,7 +226,7 @@ impl Sim {
 
     /// `EntityPlayerMP.mountEntity(vehicle)`: `S1BPacketEntityAttach` and
     /// `setPlayerLocation`.
-    fn mount(&mut self, id: u32) {
+    pub(super) fn mount(&mut self, id: u32) {
         if let Some(old) = self.riding.take() {
             if let Some(b) = self.play.vehicles.iter_mut().find(|b| b.v.id() == old) {
                 b.v.set_ridden(false);

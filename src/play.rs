@@ -424,6 +424,9 @@ pub struct ItemView {
 }
 
 pub struct Play {
+    /// The boat, minecart or mob the player rides while the world is
+    /// saved: it goes in the player's data, not its chunk.
+    pub player_mount: Option<u32>,
     /// The player's own random (`EntityPlayerMP.getRNG()`), lent by the
     /// server player while a dig or use runs, for `ItemStack.damageItem`.
     pub wear_rand: JavaRandom,
@@ -745,6 +748,7 @@ impl InvView {
 impl Play {
     pub fn new(mode: GameMode) -> Play {
         Play {
+            player_mount: None,
             wear_rand: JavaRandom::new(0),
             broke: Vec::new(),
             can_eat: false,
