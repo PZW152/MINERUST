@@ -402,6 +402,8 @@ pub struct Frame<'a> {
     pub outline: Option<[f64; 6]>,
     /// `RenderFish`'s line: camera-relative segment ends (line list).
     pub fish_line: &'a [[f32; 3]],
+    /// `RenderManager.debugBoundingBox`: camera-relative line list.
+    pub hitbox_lines: &'a [[f32; 3]],
     pub gui_scale: f32,
     pub screenshot: Option<std::path::PathBuf>,
     /// `World.getStarBrightness`
@@ -540,7 +542,7 @@ pub struct TileUpdate {
 const STAGE_SIZE: u64 = 1 << 20;
 
 const FRAMES: usize = 2;
-const DYN_SIZE: u64 = 4096;
+const DYN_SIZE: u64 = 1 << 20;
 
 const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 
@@ -2550,6 +2552,11 @@ impl Renderer {
             let line_first = dynv.len() as u32;
             dynv.extend_from_slice(frame.fish_line);
             let line_count = dynv.len() as u32 - line_first;
+            let hit_first = dynv.len() as u32;
+            // room left for the crosshair; each box is 24 ends
+            let room = (DYN_SIZE as usize / 12).saturating_sub(dynv.len() + 64) / 24 * 24;
+            dynv.extend_from_slice(&frame.hitbox_lines[..frame.hitbox_lines.len().min(room)]);
+            let hit_count = dynv.len() as u32 - hit_first;
             let cross_first = dynv.len() as u32;
             {
                 let sx = 2.0 * frame.gui_scale / self.extent.width as f32;
@@ -3066,6 +3073,16 @@ impl Renderer {
                 push([0.0; 4], [0.0, 0.0, 0.0, 1.0]);
                 dev.cmd_bind_vertex_buffers(cmd, 0, &[dynbuf], &[0]);
                 dev.cmd_draw(cmd, line_count, 1, line_first, 0);
+            }
+            if hit_count > 0 {
+                // drawOutlinedBoundingBox(box, 16777215), line width 1
+                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_line);
+                if self.wide_lines {
+                    dev.cmd_set_line_width(cmd, 1.0);
+                }
+                push([0.0; 4], [1.0, 1.0, 1.0, 1.0]);
+                dev.cmd_bind_vertex_buffers(cmd, 0, &[dynbuf], &[0]);
+                dev.cmd_draw(cmd, hit_count, 1, hit_first, 0);
             }
             dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_translucent);
             let mut bound = u32::MAX;

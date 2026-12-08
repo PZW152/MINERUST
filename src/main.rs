@@ -1353,6 +1353,7 @@ impl ApplicationHandler for App {
                                 crate::item_text::set_advanced(st.advanced_item_tooltips);
                                 st.save();
                             }
+                            KeyCode::KeyB => g.hitboxes = !g.hitboxes,
                             KeyCode::KeyP => {
                                 st.pause_on_lost_focus = !st.pause_on_lost_focus;
                                 st.save();

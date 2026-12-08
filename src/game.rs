@@ -518,6 +518,8 @@ pub struct Game {
     prev_feet: [f64; 3],
     /// F3 overlay.
     pub show_debug: bool,
+    /// `RenderManager.debugBoundingBox` (F3+B).
+    pub hitboxes: bool,
     fps: u32,
     fps_frames: u32,
     /// `WorldRenderer.chunksUpdated` of the last second, and the renderer's
@@ -866,6 +868,7 @@ impl Game {
             jitter: JavaRandom::new(312871),
             prev_feet: [0.0; 3],
             show_debug: std::env::var_os("MINERUST_F3").is_some(),
+            hitboxes: std::env::var_os("MINERUST_HITBOXES").is_some(),
             fps: 0,
             fps_frames: 0,
             chunk_updates: 0,
@@ -6328,6 +6331,7 @@ impl Game {
         let _ = entities::take_additive();
         let mut dynamic: Vec<crate::render::mesher::Vertex> = Vec::new();
         let mut fish_line: Vec<[f32; 3]> = Vec::new();
+        let mut hitbox_lines: Vec<[f32; 3]> = Vec::new();
         let mut translucent: Vec<crate::render::mesher::Vertex> = Vec::new();
         let mut labels: Vec<crate::render::mesher::Vertex> = Vec::new();
         if !self.hide_gui {
@@ -6396,6 +6400,17 @@ impl Game {
                 && !render::box_in_frustum(&planes, [b(0), b(1), b(2)], [b(3), b(4), b(5)])
             {
                 continue;
+            }
+            // RenderManager.renderDebugBoundingBox: a white box of the
+            // entity's width and height at its drawn position
+            if self.hitboxes && m.flags & 512 == 0 {
+                let hw = ((m.bb[3] - m.bb[0]) / 2.0) as f32;
+                let h = (m.bb[4] - m.bb[1]) as f32;
+                push_box_lines(
+                    &mut hitbox_lines,
+                    [rel[0] - hw, rel[1], rel[2] - hw],
+                    [rel[0] + hw, rel[1] + h, rel[2] + hw],
+                );
             }
             // Entity.getBrightnessForRender
             let ly = math::floor_double(p[1] + (m.bb[4] - m.bb[1]) * 0.66);
@@ -7546,6 +7561,7 @@ impl Game {
             cam: eye,
             outline,
             fish_line: &fish_line,
+            hitbox_lines: &hitbox_lines,
             gui_scale: scale as f32,
             screenshot: self.screenshot.take(),
             star_brightness: star,
@@ -7606,6 +7622,7 @@ pub fn draw_ui_only(
         cam: [0.0, -1000.0, 0.0],
         outline: None,
         fish_line: &[],
+        hitbox_lines: &[],
         gui_scale,
         screenshot,
         star_brightness: 0.0,
@@ -8170,4 +8187,13 @@ fn horse_anim(m: &mut crate::sim::MobView) {
 /// fog's dimming, a minecart's brightness) never sees the night.
 pub(crate) fn client_skylight_subtracted() -> i32 {
     sim::skylight_subtracted_weather(0, 0.0, 0.0)
+}
+
+/// `RenderGlobal.drawOutlinedBoundingBox` as a line list.
+pub fn push_box_lines(out: &mut Vec<[f32; 3]>, a: [f32; 3], b: [f32; 3]) {
+    let c = |i: usize| [if i & 1 == 0 { a[0] } else { b[0] }, if i & 4 == 0 { a[1] } else { b[1] }, if i & 2 == 0 { a[2] } else { b[2] }];
+    for (p, q) in [(0, 1), (1, 3), (3, 2), (2, 0), (4, 5), (5, 7), (7, 6), (6, 4), (0, 4), (1, 5), (2, 6), (3, 7)] {
+        out.push(c(p));
+        out.push(c(q));
+    }
 }
