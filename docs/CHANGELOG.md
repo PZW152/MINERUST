@@ -9,7 +9,8 @@
 
 ## 2026-11-30
 
-- Superflat worlds (WorldType.FLAT, ChunkProviderFlat, FlatGeneratorInfo): a world created as "Superflat" (or any level.dat with generatorName flat) is built from its generatorOptions layers in one biome, with the villages, temples, mineshafts, strongholds, lakes, dungeons and decoration it lists; spawn as WorldChunkManagerHell picks it, the sky horizon at 0 and no void fog, three in four slimes turned away; `--world` now also works for screenshot runs
+- Large Biomes and Amplified worlds: biome size 6 in GenLayer.initializeAllBiomeGenerators, and ChunkProviderGenerate's raised root height and variation (1 + h * 2, 1 + v * 4) for land biomes; the Nether and End keep their own generators, and returning to the overworld keeps its type
+- `b72fd06` - Superflat worlds (WorldType.FLAT, ChunkProviderFlat, FlatGeneratorInfo): a world created as "Superflat" (or any level.dat with generatorName flat) is built from its generatorOptions layers in one biome, with the villages, temples, mineshafts, strongholds, lakes, dungeons and decoration it lists; spawn as WorldChunkManagerHell picks it, the sky horizon at 0 and no void fog, three in four slimes turned away; `--world` now also works for screenshot runs
 - `e8e04ff` - F3+B hitboxes also on dropped items, arrows, primed TNT, falling blocks, boats and minecarts
 - `c3c772f` - F3+B shows mob hitboxes, a white box of the entity's width and height (RenderManager.renderDebugBoundingBox), not for invisible mobs
 - `fad913f` - F3+H advanced tooltips (the item id after the name, `#0035/14`; maps say "Scaling at 1:N"; dyed leather shows `Color: #RRGGBB`), F3+P and pausing when the window loses focus for half a second (pauseOnLostFocus); firework rockets and stars list their flight, shape, colours, fade, trail and twinkle in the tooltip (ItemFirework / ItemFireworkCharge.addInformation)

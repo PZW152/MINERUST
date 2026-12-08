@@ -194,6 +194,11 @@ impl GenLayer {
     /// `GenLayer.initializeAllBiomeGenerators(seed, WorldType.DEFAULT)`:
     /// returns `(genBiomes, biomeIndexLayer)`.
     pub fn build(seed: i64) -> (Arc<GenLayer>, Arc<GenLayer>) {
+        Self::build_sized(seed, 4)
+    }
+
+    /// The same with the biome size: 4, or 6 for `WorldType.LARGE_BIOMES`.
+    pub fn build_sized(seed: i64, size: i64) -> (Arc<GenLayer>, Arc<GenLayer>) {
         let l = |kind, s: i64, p: Arc<GenLayer>| GenLayer::make(kind, s, seed, Some(p), None);
         let magnify = |s: i64, mut p: Arc<GenLayer>, n: i64| {
             for i in 0..n {
@@ -240,11 +245,11 @@ impl GenLayer {
         }
         biomes = GenLayer::make(Kind::Hills, 1000, seed, Some(biomes), Some(hills_river));
         let mut river = magnify(1000, river_init, 2);
-        river = magnify(1000, river, 4);
+        river = magnify(1000, river, size);
         river = l(Kind::River, 1, river);
         river = l(Kind::Smooth, 1000, river);
         biomes = l(Kind::RareBiome, 1001, biomes);
-        for i in 0..4i64 {
+        for i in 0..size {
             biomes = l(Kind::Zoom, 1000 + i, biomes);
             if i == 0 {
                 biomes = l(Kind::AddIsland, 3, biomes);

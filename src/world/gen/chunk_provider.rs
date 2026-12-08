@@ -55,25 +55,35 @@ pub struct ChunkProvider {
     pub end: Option<Box<super::end::EndGen>>,
     /// `ChunkProviderFlat`'s `FlatGeneratorInfo` (WorldType.FLAT).
     pub flat: Option<Box<FlatInfo>>,
+    /// `WorldType.AMPLIFIED`: raised land heights and variation.
+    pub amplified: bool,
 }
 
 /// Whether the overworld is `WorldType.FLAT`, for the client's sky and fog
 /// (`World.getHorizon`, `WorldProvider.getVoidFogYFactor`).
-/// Holds its `generatorOptions`.
-static FLAT_WORLD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Holds `generatorName` and `generatorOptions` of the loaded world.
+static GENERATOR: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 
-pub fn set_flat_world(options: Option<String>) {
-    if let Ok(mut f) = FLAT_WORLD.lock() {
-        *f = options;
+pub fn set_generator(name: &str, options: &str) {
+    if let Ok(mut f) = GENERATOR.lock() {
+        *f = Some((name.to_string(), options.to_string()));
     }
 }
 
-pub fn flat_options() -> Option<String> {
-    FLAT_WORLD.lock().ok().and_then(|f| f.clone())
+pub fn flat_world() -> bool {
+    GENERATOR
+        .lock()
+        .is_ok_and(|f| f.as_ref().is_some_and(|g| g.0.eq_ignore_ascii_case("flat")))
 }
 
-pub fn flat_world() -> bool {
-    FLAT_WORLD.lock().is_ok_and(|f| f.is_some())
+/// The overworld generator of the loaded world (`WorldType.getChunkGenerator`).
+pub fn overworld(seed: i64) -> ChunkProvider {
+    let g = GENERATOR.lock().ok().and_then(|f| f.clone());
+    match g {
+        Some((n, o)) if n.eq_ignore_ascii_case("flat") => ChunkProvider::new_flat(seed, &o),
+        Some((n, _)) => ChunkProvider::new_typed(seed, &n),
+        None => ChunkProvider::new(seed),
+    }
 }
 
 /// `FlatGeneratorInfo`: the layers bottom up, the biome and the features
@@ -254,7 +264,22 @@ impl ChunkProvider {
             hell: None,
             end: None,
             flat: None,
+            amplified: false,
         }
+    }
+
+    /// `ChunkProviderGenerate` of a `WorldType` by its name: "largeBiomes"
+    /// (biome size 6) or "amplified"; anything else is the default.
+    pub fn new_typed(seed: i64, ty: &str) -> Self {
+        let mut p = Self::new(seed);
+        if ty.eq_ignore_ascii_case("largeBiomes") {
+            let (g, b) = GenLayer::build_sized(seed, 6);
+            p.gen_biomes = g;
+            p.biome_index = b;
+        } else if ty.eq_ignore_ascii_case("amplified") {
+            p.amplified = true;
+        }
+        p
     }
 
     /// `ChunkProviderFlat` with `WorldChunkManagerHell` of its biome.
@@ -325,8 +350,12 @@ impl ChunkProvider {
                 for di in -2i32..=2 {
                     for dj in -2i32..=2 {
                         let b = biomes[(i as i32 + di + 2 + (j as i32 + dj + 2) * 10) as usize];
-                        let root = b.root_height;
-                        let variation = b.height_variation;
+                        let mut root = b.root_height;
+                        let mut variation = b.height_variation;
+                        if self.amplified && root > 0.0 {
+                            root = 1.0 + root * 2.0;
+                            variation = 1.0 + variation * 4.0;
+                        }
                         let mut w =
                             self.parabolic[(di + 2 + (dj + 2) * 5) as usize] / (root + 2.0f32);
                         if b.root_height > centre.root_height {
