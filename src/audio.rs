@@ -26,6 +26,8 @@ struct Voice {
     record: Option<([i32; 3], [f64; 3], f32)>,
     /// A repeating `MovingSound` under its key.
     looped: Option<u64>,
+    /// `MusicTicker.currentMusic`: the music event it plays.
+    music: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -52,7 +54,55 @@ pub struct Audio {
     rand: crate::java::JavaRandom,
     listener: [f64; 3],
     yaw: f32,
+    /// `MusicTicker.timeUntilNextMusic`, its random and `currentMusic`
     music_timer: i32,
+    music_rand: crate::java::JavaRandom,
+    current_music: Option<&'static str>,
+}
+
+/// `MusicTicker$MusicType`: the event and the delays between tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicType {
+    Menu,
+    Game,
+    Creative,
+    Credits,
+    Nether,
+    EndBoss,
+    End,
+}
+
+impl MusicType {
+    fn location(self) -> &'static str {
+        match self {
+            MusicType::Menu => "music.menu",
+            MusicType::Game => "music.game",
+            MusicType::Creative => "music.game.creative",
+            MusicType::Credits => "music.game.end.credits",
+            MusicType::Nether => "music.game.nether",
+            MusicType::EndBoss => "music.game.end.dragon",
+            MusicType::End => "music.game.end",
+        }
+    }
+    fn delays(self) -> (i32, i32) {
+        match self {
+            MusicType::Menu => (20, 600),
+            MusicType::Game => (12000, 24000),
+            MusicType::Creative | MusicType::Nether => (1200, 3600),
+            MusicType::Credits => (i32::MAX, i32::MAX),
+            MusicType::EndBoss => (0, 0),
+            MusicType::End => (6000, 24000),
+        }
+    }
+}
+
+/// `MathHelper.getRandomIntegerInRange`
+fn int_in_range(r: &mut crate::java::JavaRandom, a: i32, b: i32) -> i32 {
+    if a >= b {
+        a
+    } else {
+        r.next_int_n(b - a + 1) + a
+    }
 }
 
 /// Tiny JSON reader for the asset index and `sounds.json`.
@@ -229,7 +279,9 @@ impl Audio {
             rand: crate::java::JavaRandom::new(0x534f554e44),
             listener: [0.0; 3],
             yaw: 0.0,
-            music_timer: 12000,
+            music_timer: 100,
+            music_rand: crate::java::JavaRandom::new(0x4D55534943),
+            current_music: None,
         })
     }
 
@@ -276,6 +328,7 @@ impl Audio {
                 stream: true,
                 record: Some((block, p, 4.0)),
                 looped: None,
+                music: None,
             });
         }
     }
@@ -354,6 +407,7 @@ impl Audio {
                     stream: e.stream,
                     record: None,
                     looped: None,
+                    music: None,
                 });
             }
         }
@@ -393,6 +447,7 @@ impl Audio {
                 stream: e.stream,
                 record: None,
                 looped: Some(key),
+                music: None,
             });
         }
     }
@@ -405,18 +460,44 @@ impl Audio {
         }
     }
 
-    /// `MusicTicker`: a game track every 12000..24000 ticks.
-    pub fn tick_music(&mut self) {
-        let playing = self.mixer.lock().map_or(true, |m| {
-            m.voices.iter().any(|v| v.stream && v.record.is_none())
-        });
-        if playing {
-            return;
+    /// `MusicTicker.update` with `Minecraft.getAmbientMusicType`: a
+    /// different kind of music stops the track and soon starts its own;
+    /// after a track ends, the next comes within the kind's delays.
+    pub fn tick_music(&mut self, kind: MusicType) {
+        let (min, max) = kind.delays();
+        if let Some(cur) = self.current_music {
+            if cur != kind.location() {
+                // stopSound
+                if let Ok(mut m) = self.mixer.lock() {
+                    m.voices.retain(|v| v.music.is_none());
+                }
+                self.music_timer = int_in_range(&mut self.music_rand, 0, min / 2);
+            }
+            let playing = self
+                .mixer
+                .lock()
+                .map_or(false, |m| m.voices.iter().any(|v| v.music == Some(cur)));
+            if !playing {
+                self.current_music = None;
+                self.music_timer = int_in_range(&mut self.music_rand, min, max).min(self.music_timer);
+            }
         }
-        self.music_timer -= 1;
-        if self.music_timer <= 0 {
-            self.play("music.game", None, 1.0, 1.0);
-            self.music_timer = 12000 + self.rand.next_int_n(12000);
+        if self.current_music.is_none() {
+            let t = self.music_timer;
+            self.music_timer = t.wrapping_sub(1);
+            if t <= 0 {
+                let loc = kind.location();
+                self.play(loc, None, 1.0, 1.0);
+                if let Ok(mut m) = self.mixer.lock() {
+                    if let Some(v) = m.voices.last_mut() {
+                        if v.stream && v.record.is_none() && v.looped.is_none() && v.music.is_none() {
+                            v.music = Some(loc);
+                        }
+                    }
+                }
+                self.current_music = Some(loc);
+                self.music_timer = i32::MAX;
+            }
         }
     }
 }

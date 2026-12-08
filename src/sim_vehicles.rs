@@ -1239,6 +1239,24 @@ impl Sim {
                 }
             }
         }
+        // dropped items and experience orbs: dealFireDamage(5) takes their
+        // 5 health (EntityItem / EntityXPOrb.attackEntityFrom)
+        for it in self.play.items.iter_mut() {
+            if !it.e.dead && inside(it.e.pos) {
+                it.attack(None, false, 5.0);
+                it.e.fire += 1;
+                if it.e.fire == 0 {
+                    it.e.set_fire(8);
+                }
+            }
+        }
+        for t in self.play.vehicles.iter_mut() {
+            if let crate::entity::vehicle::Vehicle::Orb(o) = &mut t.v {
+                if !o.e.dead && inside(o.e.pos) {
+                    o.attack(5.0);
+                }
+            }
+        }
         let (feet, _) = self.play.player;
         if inside(feet) && !self.splayer.dead {
             let src = crate::entity::living::Source::named(crate::entity::living::SourceKind::InFire);

@@ -170,7 +170,7 @@ impl Front {
         for _ in 0..n {
             self.menu.tick();
             if let Some(a) = self.audio.as_mut() {
-                a.tick_music();
+                a.tick_music(crate::audio::MusicType::Menu);
             }
         }
         let partial = self.tick_acc as f32;

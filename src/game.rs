@@ -2879,7 +2879,17 @@ impl Game {
             }
             if let Some(a) = self.audio.as_mut() {
                 a.set_listener(self.player.pos, self.player.yaw);
-                a.tick_music();
+                // Minecraft.getAmbientMusicType
+                let kind = match self.dim {
+                    -1 => crate::audio::MusicType::Nether,
+                    1 if self.boss.as_ref().is_some_and(|b| b.2 > 0) => crate::audio::MusicType::EndBoss,
+                    1 => crate::audio::MusicType::End,
+                    _ if self.player.allow_flying && self.mode == GameMode::Creative => {
+                        crate::audio::MusicType::Creative
+                    }
+                    _ => crate::audio::MusicType::Game,
+                };
+                a.tick_music(kind);
             }
             // EntityRenderer.addRainParticles: the rain sound
             if self.weather.rain > 0.2 {
