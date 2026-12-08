@@ -24,6 +24,63 @@ pub fn creative_tab(id: crate::item::ItemId) -> i8 {
     NAMES.iter().find(|e| e.0 == id).map_or(-1, |e| e.2)
 }
 
+/// `GameSettings.advancedItemTooltips` (F3+H), read by every tooltip.
+static ADVANCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_advanced(on: bool) {
+    ADVANCED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn advanced() -> bool {
+    ADVANCED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `ItemDye.dyeColorNames`
+const DYE_NAMES: [&str; 16] = [
+    "black", "red", "green", "brown", "blue", "purple", "cyan", "silver", "gray", "pink", "lime",
+    "yellow", "lightBlue", "magenta", "orange", "white",
+];
+
+fn int_array(t: &crate::world::anvil::Nbt, k: &str) -> Vec<i32> {
+    match t.get(k) {
+        Some(crate::world::anvil::Nbt::IntArray(v)) => v.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// `ItemFireworkCharge.addExplosionInfo`
+fn explosion_info(e: &crate::world::anvil::Nbt, lang: &Lang, v: &mut Vec<String>) {
+    let ty = e.int("Type").unwrap_or(0) as i8;
+    if (0..=4).contains(&ty) {
+        v.push(tr(lang, &format!("item.fireworksCharge.type.{ty}")));
+    } else {
+        v.push(tr(lang, "item.fireworksCharge.type"));
+    }
+    let names = |c: &[i32]| -> String {
+        c.iter()
+            .map(|c| match crate::crafting::DYE_COLORS.iter().position(|d| d == c) {
+                Some(i) => lang.get(&format!("item.fireworksCharge.{}", DYE_NAMES[i])).to_string(),
+                None => lang.get("item.fireworksCharge.customColor").to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let c = int_array(e, "Colors");
+    if !c.is_empty() {
+        v.push(names(&c));
+    }
+    let f = int_array(e, "FadeColors");
+    if !f.is_empty() {
+        v.push(format!("{} {}", lang.get("item.fireworksCharge.fadeTo"), names(&f)));
+    }
+    if e.int("Trail").unwrap_or(0) != 0 {
+        v.push(lang.get("item.fireworksCharge.trail").to_string());
+    }
+    if e.int("Flicker").unwrap_or(0) != 0 {
+        v.push(lang.get("item.fireworksCharge.flicker").to_string());
+    }
+}
+
 fn tr(lang: &Lang, k: &str) -> String {
     lang.get(k).trim().to_string()
 }
@@ -172,11 +229,28 @@ fn modifier_line(lang: &Lang, op: i32, amount: f64, attr: &str) -> Option<String
 
 /// `ItemStack.getTooltip(player, false)`
 pub fn tooltip(s: &Stack, lang: &Lang) -> Vec<String> {
+    tooltip_with(s, lang, advanced())
+}
+
+/// `ItemStack.getTooltip(player, advanced)`
+pub fn tooltip_with(s: &Stack, lang: &Lang, adv: bool) -> Vec<String> {
     let mut v = Vec::new();
     let mut name = display_name(s, lang);
     if s.custom_name().is_some() {
         name = format!("\u{a7}o{name}\u{a7}r");
-    } else if s.id == 358 {
+    }
+    if adv {
+        let mut close = "";
+        if !name.is_empty() {
+            name.push_str(" (");
+            close = ")";
+        }
+        if crate::item::has_subtypes(s.id) {
+            name = format!("{name}#{:04}/{}{close}", s.id, s.meta);
+        } else {
+            name = format!("{name}#{:04}{close}", s.id);
+        }
+    } else if s.custom_name().is_none() && s.id == 358 {
         name = format!("{name} #{}", s.meta);
     }
     v.push(name);
@@ -227,6 +301,35 @@ pub fn tooltip(s: &Stack, lang: &Lang) -> Vec<String> {
                 }
             }
         }
+        // ItemMap.addInformation
+        358 if adv => match crate::map::known_scale(s.meta as i32) {
+            None => v.push("Unknown map".into()),
+            Some(sc) => {
+                v.push(format!("Scaling at 1:{}", 1 << sc));
+                v.push(format!("(Level {sc}/4)"));
+            }
+        },
+        // ItemFirework.addInformation
+        401 => {
+            if let Some(f) = s.nbt().as_ref().and_then(|t| t.get("Fireworks")) {
+                if let Some(fl) = f.int("Flight") {
+                    v.push(format!("{} {}", lang.get("item.fireworks.flight"), fl as i8));
+                }
+                for e in f.list("Explosions") {
+                    let mut x = Vec::new();
+                    explosion_info(e, lang, &mut x);
+                    for (i, l) in x.into_iter().enumerate() {
+                        v.push(if i == 0 { l } else { format!("  {l}") });
+                    }
+                }
+            }
+        }
+        // ItemFireworkCharge.addInformation
+        402 => {
+            if let Some(e) = s.nbt().as_ref().and_then(|t| t.get("Explosion")) {
+                explosion_info(e, lang, &mut v);
+            }
+        }
         2256..=2267 => {
             let r = RECORDS[(s.id - 2256) as usize];
             v.push(format!(
@@ -242,8 +345,12 @@ pub fn tooltip(s: &Stack, lang: &Lang) -> Vec<String> {
     // display.color and display.Lore
     if let Some(t) = s.nbt() {
         if let Some(d) = t.get("display") {
-            if d.int("color").is_some() {
-                v.push(format!("\u{a7}o{}", lang.get("item.dyed")));
+            if let Some(c) = d.int("color") {
+                if adv {
+                    v.push(format!("Color: #{:X}", c as i32));
+                } else {
+                    v.push(format!("\u{a7}o{}", lang.get("item.dyed")));
+                }
             }
             for l in d.list("Lore") {
                 if let crate::world::anvil::Nbt::String(x) = l {
@@ -326,5 +433,49 @@ mod tests {
         }
         eprintln!("checked {} names", want.lines().count());
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+    /// `getTooltip(player, true)`: the id after the name, the dye colour
+    /// in hex; rockets and stars list their explosions either way.
+    #[test]
+    fn advanced_and_firework_lines() {
+        use crate::world::anvil::{compound, list, Nbt};
+        let lang = Lang::default();
+        let wool = Stack::new(35, 14, 1);
+        assert!(tooltip_with(&wool, &lang, true)[0].ends_with("(#0035/14)"));
+        let sword = Stack::new(276, 0, 1);
+        assert!(tooltip_with(&sword, &lang, true)[0].ends_with("(#0276)"));
+        let map = Stack::new(358, 7, 1);
+        assert!(tooltip_with(&map, &lang, false)[0].ends_with(" #7"));
+        let adv = tooltip_with(&map, &lang, true);
+        assert!(adv[0].ends_with("(#0358/7)"), "{adv:?}");
+        let cap = Stack::new(298, 0, 1).edit_tag(|t| {
+            t.set("display", compound(vec![("color", Nbt::Int(0xA06540))]))
+        });
+        assert!(tooltip_with(&cap, &lang, true).contains(&"Color: #A06540".to_string()));
+        let star = compound(vec![
+            ("Type", Nbt::Byte(1)),
+            ("Colors", Nbt::IntArray(vec![11743532, 123])),
+            ("FadeColors", Nbt::IntArray(vec![15790320])),
+            ("Trail", Nbt::Byte(1)),
+        ]);
+        let rocket = Stack::new(401, 0, 1).edit_tag(|t| {
+            t.set(
+                "Fireworks",
+                compound(vec![("Flight", Nbt::Byte(2)), ("Explosions", list(vec![star.clone()]))]),
+            )
+        });
+        let v = tooltip_with(&rocket, &lang, false);
+        assert_eq!(
+            &v[1..],
+            [
+                "item.fireworks.flight 2",
+                "item.fireworksCharge.type.1",
+                "  item.fireworksCharge.red, item.fireworksCharge.customColor",
+                "  item.fireworksCharge.fadeTo item.fireworksCharge.white",
+                "  item.fireworksCharge.trail",
+            ]
+        );
+        let charge = Stack::new(402, 0, 1).edit_tag(|t| t.set("Explosion", star));
+        assert_eq!(tooltip_with(&charge, &lang, false).len(), 5);
     }
 }

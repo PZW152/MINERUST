@@ -835,6 +835,10 @@ struct App {
     focused: bool,
     started: Instant,
     shift: bool,
+    /// `Keyboard.isKeyDown(61)`: F3 held, for the F3 combinations.
+    f3: bool,
+    /// `EntityRenderer.prevFrameTime`: the last frame drawn with focus.
+    focus_frame: std::time::Instant,
     ctrl: bool,
     shot_taken: Option<Instant>,
     /// When the test setup was seen applied (MINERUST_DRAIN).
@@ -1257,6 +1261,7 @@ impl ApplicationHandler for App {
                 match code {
                     KeyCode::ShiftLeft | KeyCode::ShiftRight => self.shift = pressed,
                     KeyCode::ControlLeft | KeyCode::ControlRight => self.ctrl = pressed,
+                    KeyCode::F3 => self.f3 = pressed,
                     _ => {}
                 }
                 let (ctrl, shift) = (self.ctrl, self.shift);
@@ -1338,6 +1343,24 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let Some(g) = &mut self.game else { return };
+                // Minecraft.runTick: F3+H advancedItemTooltips, F3+P
+                // pauseOnLostFocus, both saved at once
+                if pressed && !event.repeat && self.f3 {
+                    if let Some(st) = g.shell.as_mut().map(|s| &mut s.settings) {
+                        match code {
+                            KeyCode::KeyH => {
+                                st.advanced_item_tooltips = !st.advanced_item_tooltips;
+                                crate::item_text::set_advanced(st.advanced_item_tooltips);
+                                st.save();
+                            }
+                            KeyCode::KeyP => {
+                                st.pause_on_lost_focus = !st.pause_on_lost_focus;
+                                st.save();
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 if code == KeyCode::F3 && pressed && !event.repeat {
                     g.show_debug = !g.show_debug;
                     return;
@@ -1387,6 +1410,16 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let Some(w) = self.window.clone() else { return };
+                // EntityRenderer.updateCameraAndRender: pauseOnLostFocus
+                let unattended = self.unattended();
+                if let Some(g) = &mut self.game {
+                    let pause = g.shell.as_ref().is_some_and(|s| s.settings.pause_on_lost_focus);
+                    if self.focused || !pause || unattended {
+                        self.focus_frame = std::time::Instant::now();
+                    } else if self.focus_frame.elapsed().as_millis() > 500 && g.pause_unfocused() {
+                        self.focus_frame = std::time::Instant::now();
+                    }
+                }
                 // LWJGL 2 leaves the window's input context on, so IME text
                 // reaches every screen as WM_CHAR; it stays off in play so the
                 // movement keys are not composed.
@@ -1695,6 +1728,8 @@ fn main() {
         ime: false,
         wanted_grab: true,
         focused: true,
+        f3: false,
+        focus_frame: std::time::Instant::now(),
         started: Instant::now(),
         sync: FrameSync { next: None },
         bench: std::env::var("MINERUST_BENCH")

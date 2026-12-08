@@ -417,7 +417,10 @@ impl GameSettings {
             "fullscreen" => self.full_screen = b,
             "enableVsync" => self.enable_vsync = b,
             "hideServerAddress" => self.hide_server_address = b,
-            "advancedItemTooltips" => self.advanced_item_tooltips = b,
+            "advancedItemTooltips" => {
+                self.advanced_item_tooltips = b;
+                crate::item_text::set_advanced(b);
+            }
             "pauseOnLostFocus" => self.pause_on_lost_focus = b,
             "showCape" => self.show_cape = b,
             "touchscreen" => self.touchscreen = b,

@@ -4535,6 +4535,19 @@ impl Game {
         }
     }
 
+    /// `Minecraft.displayInGameMenu` from `EntityRenderer`: the window
+    /// has been out of focus for half a second with `pauseOnLostFocus`.
+    pub fn pause_unfocused(&mut self) -> bool {
+        if self.screen != Screen::Playing || self.text_input() {
+            return false;
+        }
+        self.screen = Screen::Paused;
+        self.menu = Some(crate::menu::Menu::ingame());
+        self.menu_size = (0.0, 0.0);
+        self.input = Input::default();
+        true
+    }
+
     pub fn focus_lost(&mut self) {
         self.left_down = false;
         self.right_down = false;
