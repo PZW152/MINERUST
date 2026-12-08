@@ -1023,6 +1023,7 @@ impl ServerWorld {
             match self.provider.dim {
                 -1 => super::gen::hell::populate(self, cx, cz),
                 1 => super::gen::end::populate(self, cx, cz),
+                _ if self.provider.flat.is_some() => super::populate::populate_flat(self, cx, cz),
                 _ => super::populate::populate(self, cx, cz),
             }
             self.populated += 1;

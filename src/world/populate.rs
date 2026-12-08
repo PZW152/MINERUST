@@ -737,6 +737,53 @@ fn decorate(w: &mut ServerWorld, r: &mut JavaRandom, id: u8, cx: i32, cz: i32) {
 }
 
 /// `ChunkProviderGenerate.populate(provider, cx, cz)`
+/// `ChunkProviderFlat.populate`: structures, then the lakes, dungeons and
+/// biome decoration its features ask for (no animals, no snow).
+pub fn populate_flat(w: &mut ServerWorld, cx: i32, cz: i32) {
+    let (bx, bz) = (cx * 16, cz * 16);
+    let biome: &'static Biome = w.biome(bx + 16, bz + 16);
+    let seed = w.seed();
+    let mut r = JavaRandom::new(seed);
+    let a = r.next_long() / 2 * 2 + 1;
+    let b = r.next_long() / 2 * 2 + 1;
+    r.set_seed(
+        (cx as i64)
+            .wrapping_mul(a)
+            .wrapping_add((cz as i64).wrapping_mul(b))
+            ^ seed,
+    );
+    let Some(f) = w.provider.flat.clone() else {
+        return;
+    };
+    let village = w.map_features && super::structure::generate_in_chunk(w, &mut r, cx, cz);
+    if f.has("lake") && !village && r.next_int_n(4) == 0 {
+        let x = bx + r.next_int_n(16) + 8;
+        let y = r.next_int_n(256);
+        let z = bz + r.next_int_n(16) + 8;
+        misc::lake(w, &mut r, x, y, z, block::WATER);
+    }
+    if f.has("lava_lake") && !village && r.next_int_n(8) == 0 {
+        let x = bx + r.next_int_n(16) + 8;
+        let inner = r.next_int_n(248) + 8;
+        let y = r.next_int_n(inner);
+        let z = bz + r.next_int_n(16) + 8;
+        if y < 63 || r.next_int_n(10) == 0 {
+            misc::lake(w, &mut r, x, y, z, block::LAVA);
+        }
+    }
+    if f.has("dungeon") {
+        for _ in 0..8 {
+            let x = bx + r.next_int_n(16) + 8;
+            let y = r.next_int_n(256);
+            let z = bz + r.next_int_n(16) + 8;
+            super::features::dungeon::dungeon(w, &mut r, x, y, z);
+        }
+    }
+    if f.has("decoration") {
+        decorate(w, &mut r, biome.id, bx, bz);
+    }
+}
+
 pub fn populate(w: &mut ServerWorld, cx: i32, cz: i32) {
     w.fall_instantly = true;
     let (bx, bz) = (cx * 16, cz * 16);

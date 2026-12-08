@@ -82,6 +82,8 @@ impl Rng {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
+    /// `WorldChunkManagerHell`: one biome everywhere.
+    Fixed(i32),
     Island,
     FuzzyZoom,
     Zoom,
@@ -156,6 +158,16 @@ fn is_mesa(id: i32) -> bool {
 }
 
 impl GenLayer {
+    /// `WorldChunkManagerHell(biome)`
+    pub fn fixed(id: i32) -> Arc<GenLayer> {
+        Arc::new(GenLayer {
+            kind: Kind::Fixed(id),
+            wgs: 0,
+            parent: None,
+            parent2: None,
+        })
+    }
+
     fn make(
         kind: Kind,
         base_seed: i64,
@@ -259,6 +271,7 @@ impl GenLayer {
         };
         let (wu, hu) = (w as usize, h as usize);
         match self.kind {
+            Kind::Fixed(id) => vec![id; wu * hu],
             Kind::Island => {
                 let mut out = vec![0i32; wu * hu];
                 for j in 0..h {

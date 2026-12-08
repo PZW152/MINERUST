@@ -6006,7 +6006,9 @@ impl Game {
         for c in &mut fog {
             *c *= fb;
         }
-        let d0 = eye[1] * 0.03125;
+        // WorldProvider.getVoidFogYFactor: 1 in a flat world
+        let flat = crate::world::gen::chunk_provider::flat_world();
+        let d0 = eye[1] * if flat { 1.0 } else { 0.03125 };
         if d0 < 1.0 {
             let d = d0.max(0.0);
             let d = (d * d) as f32;
@@ -6024,7 +6026,8 @@ impl Game {
             ez,
         );
         let dv = sky_light as f64 / 16.0 + (eye[1] + 4.0) / 32.0;
-        if dv < 1.0 {
+        // only where getWorldHasVoidParticles (not flat, has sky)
+        if dv < 1.0 && !flat {
             let d = dv.max(0.0);
             let mut f = 100.0f32 * (d * d) as f32;
             if f < 5.0 {
@@ -6279,7 +6282,7 @@ impl Game {
                 _ => [sky[0], sky[1], sky[2], 1.0],
             },
             fog_params,
-            sun_dir: [-theta.sin(), theta.cos(), 0.0, (eye[1] - 63.0) as f32],
+            sun_dir: [-theta.sin(), theta.cos(), 0.0, (eye[1] - if crate::world::gen::chunk_provider::flat_world() { 0.0 } else { 63.0 }) as f32],
             sky_params: [
                 far * 0.8f32,
                 if self.dim == 0 { 1.0 - rain } else { 0.0 },

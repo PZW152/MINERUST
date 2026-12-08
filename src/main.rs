@@ -1086,8 +1086,9 @@ impl ApplicationHandler for App {
                 self.front = Some(f);
                 return Ok(());
             }
-            // Worlds live in `saves/<name>`; automated captures never save.
-            if !self.opts.no_save && self.opts.auto_shot.is_none() {
+            // Worlds live in `saves/<name>`; automated captures never save
+            // unless given a world with --world.
+            if !self.opts.no_save && (self.opts.auto_shot.is_none() || self.opts.save_dir.is_some()) {
                 let dir = self.opts.save_dir.clone().unwrap_or_else(|| {
                     PathBuf::from("saves").join(if self.opts.seed_given {
                         format!("seed_{}", self.opts.cfg.seed)

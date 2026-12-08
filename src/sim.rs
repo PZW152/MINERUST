@@ -764,7 +764,17 @@ impl Sim {
         if let Some(l) = &level {
             crate::compat::set_vanilla_parity(l.vanilla_parity);
         }
-        let provider = Arc::new(ChunkProvider::new(seed));
+        // WorldInfo.terrainType: "flat" makes ChunkProviderFlat with
+        // generatorOptions
+        let data = anvil.as_ref().and_then(|r| r.get("Data"));
+        let flat = data
+            .filter(|d| d.string("generatorName").is_some_and(|g| g.eq_ignore_ascii_case("flat")))
+            .map(|d| d.string("generatorOptions").unwrap_or("").to_string());
+        crate::world::gen::chunk_provider::set_flat_world(flat.clone());
+        let provider = Arc::new(match &flat {
+            Some(o) => ChunkProvider::new_flat(seed, o),
+            None => ChunkProvider::new(seed),
+        });
         let mut world = ServerWorld::new(provider);
         world.save_dir = cfg.save_dir.clone();
         world.anvil = anvil.is_some();
@@ -3997,7 +4007,10 @@ impl Sim {
             return self.parked.remove(i);
         }
         let seed = self.world.seed();
-        let provider = Arc::new(ChunkProvider::new_dim(seed, dim));
+        let provider = Arc::new(match crate::world::gen::chunk_provider::flat_options() {
+            Some(o) if dim == 0 => ChunkProvider::new_flat(seed, &o),
+            _ => ChunkProvider::new_dim(seed, dim),
+        });
         let mut world = ServerWorld::new(provider);
         world.save_dir = self.dim_dir(dim);
         world.total_time = self.world.total_time;

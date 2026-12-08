@@ -53,6 +53,156 @@ pub struct ChunkProvider {
     pub dim: i32,
     pub hell: Option<Box<super::hell::HellGen>>,
     pub end: Option<Box<super::end::EndGen>>,
+    /// `ChunkProviderFlat`'s `FlatGeneratorInfo` (WorldType.FLAT).
+    pub flat: Option<Box<FlatInfo>>,
+}
+
+/// Whether the overworld is `WorldType.FLAT`, for the client's sky and fog
+/// (`World.getHorizon`, `WorldProvider.getVoidFogYFactor`).
+/// Holds its `generatorOptions`.
+static FLAT_WORLD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn set_flat_world(options: Option<String>) {
+    if let Ok(mut f) = FLAT_WORLD.lock() {
+        *f = options;
+    }
+}
+
+pub fn flat_options() -> Option<String> {
+    FLAT_WORLD.lock().ok().and_then(|f| f.clone())
+}
+
+pub fn flat_world() -> bool {
+    FLAT_WORLD.lock().is_ok_and(|f| f.is_some())
+}
+
+/// `FlatGeneratorInfo`: the layers bottom up, the biome and the features
+/// with their options.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlatInfo {
+    /// Block id and metadata of each y, `None` above the layers.
+    pub layers: Vec<(u8, u8)>,
+    pub biome: i32,
+    pub features: Vec<(String, Vec<(String, String)>)>,
+}
+
+impl FlatInfo {
+    /// `getDefaultFlatGenerator`: bedrock, two dirt, grass, plains, village.
+    pub fn default_info() -> FlatInfo {
+        FlatInfo {
+            layers: vec![(7, 0), (3, 0), (3, 0), (2, 0)],
+            biome: 1,
+            features: vec![("village".into(), Vec::new())],
+        }
+    }
+
+    pub fn has(&self, k: &str) -> bool {
+        self.features.iter().any(|f| f.0 == k)
+    }
+
+    pub fn option(&self, k: &str, o: &str) -> Option<&str> {
+        let f = self.features.iter().find(|f| f.0 == k)?;
+        f.1.iter().find(|p| p.0 == o).map(|p| p.1.as_str())
+    }
+
+    /// `createFlatGeneratorFromString`
+    pub fn parse(s: &str) -> FlatInfo {
+        let parts: Vec<&str> = s.split(';').collect();
+        let version = if parts.len() == 1 {
+            0
+        } else {
+            parts[0].trim().parse::<i32>().unwrap_or(0)
+        };
+        if !(0..=2).contains(&version) {
+            return Self::default_info();
+        }
+        let mut k = if parts.len() == 1 { 0 } else { 1 };
+        let Some(layers) = parts.get(k).and_then(|l| Self::layers(l)) else {
+            return Self::default_info();
+        };
+        k += 1;
+        if layers.is_empty() {
+            return Self::default_info();
+        }
+        let mut biome = 1;
+        if version > 0 && parts.len() > k {
+            biome = parts[k].trim().parse().unwrap_or(1);
+            k += 1;
+        }
+        let mut features = Vec::new();
+        if version > 0 && parts.len() > k {
+            for f in parts[k].to_lowercase().split(',') {
+                let mut it = f.splitn(2, '(');
+                let name = it.next().unwrap_or("");
+                if name.is_empty() {
+                    continue;
+                }
+                let mut opts = Vec::new();
+                if let Some(rest) = it.next() {
+                    if rest.ends_with(')') && rest.len() > 1 {
+                        for o in rest[..rest.len() - 1].split(' ') {
+                            let mut kv = o.splitn(2, '=');
+                            if let (Some(a), Some(b)) = (kv.next(), kv.next()) {
+                                opts.push((a.to_string(), b.to_string()));
+                            }
+                        }
+                    }
+                }
+                features.retain(|x: &(String, Vec<(String, String)>)| x.0 != name);
+                features.push((name.to_string(), opts));
+            }
+        } else {
+            features.push(("village".into(), Vec::new()));
+        }
+        FlatInfo {
+            layers,
+            biome,
+            features,
+        }
+    }
+
+    /// `getLayers` with `parseLayer`
+    fn layers(s: &str) -> Option<Vec<(u8, u8)>> {
+        if s.is_empty() {
+            return None;
+        }
+        let mut out: Vec<(u8, u8)> = Vec::new();
+        for l in s.split(',') {
+            let mut count = 1;
+            let mut it = l.splitn(2, 'x');
+            let first = it.next()?;
+            let block = match it.next() {
+                Some(b) => {
+                    count = first.parse::<i32>().ok()?;
+                    if out.len() as i32 + count >= 256 {
+                        count = 256 - out.len() as i32;
+                    }
+                    count = count.max(0);
+                    b
+                }
+                None => first,
+            };
+            let mut bm = block.splitn(2, ':');
+            let mut id = bm.next()?.parse::<i32>().ok()?;
+            let mut meta = match bm.next() {
+                Some(m) => m.parse::<i32>().ok()?,
+                None => 0,
+            };
+            // Block.getBlockById: unknown ids are air
+            if !(0..=175).contains(&id) {
+                id = 0;
+                meta = 0;
+            }
+            if !(0..=15).contains(&meta) {
+                meta = 0;
+            }
+            for _ in 0..count {
+                out.push((id as u8, meta as u8));
+            }
+        }
+        out.truncate(256);
+        Some(out)
+    }
 }
 
 pub fn boxed() -> Box<[u8; 65536]> {
@@ -103,7 +253,18 @@ impl ChunkProvider {
             dim: 0,
             hell: None,
             end: None,
+            flat: None,
         }
+    }
+
+    /// `ChunkProviderFlat` with `WorldChunkManagerHell` of its biome.
+    pub fn new_flat(seed: i64, options: &str) -> Self {
+        let mut p = Self::new(seed);
+        let info = FlatInfo::parse(options);
+        p.gen_biomes = GenLayer::fixed(info.biome);
+        p.biome_index = p.gen_biomes.clone();
+        p.flat = Some(Box::new(info));
+        p
     }
 
     /// The generator of another dimension (`WorldProviderHell` / `WorldProviderEnd`).
@@ -232,6 +393,25 @@ impl ChunkProvider {
         }
         if let Some(e) = &self.end {
             return e.provide(cx, cz);
+        }
+        if let Some(f) = &self.flat {
+            let mut blocks = boxed();
+            let mut meta = boxed();
+            for (y, &(id, m)) in f.layers.iter().enumerate() {
+                for c in 0..256 {
+                    blocks[c * 256 + y] = id;
+                    meta[c * 256 + y] = if id == 0 { 0 } else { m };
+                }
+            }
+            return ChunkData {
+                cx,
+                cz,
+                blocks,
+                meta,
+                biomes: [biome::get_or_ocean(f.biome).id; 256],
+                sky: boxed(),
+                blk: boxed(),
+            };
         }
         let mut rand = JavaRandom::new(0);
         rand.set_seed(
@@ -382,6 +562,25 @@ impl ChunkProvider {
     pub fn find_spawn(&self, top_is_grass: &mut dyn FnMut(i32, i32) -> bool) -> (i32, i32) {
         const SPAWN: [i32; 7] = [4, 1, 5, 19, 18, 21, 22];
         let mut rand = JavaRandom::new(self.seed);
+        if let Some(f) = &self.flat {
+            // WorldChunkManagerHell.findBiomePosition(0, 0, 256, ..)
+            let (mut x, mut z) = if SPAWN.contains(&(biome::get_or_ocean(f.biome).id as i32)) {
+                let x = -256 + rand.next_int_n(513);
+                (x, -256 + rand.next_int_n(513))
+            } else {
+                (0, 0)
+            };
+            let mut tries = 0;
+            while !top_is_grass(x, z) {
+                x += rand.next_int_n(64) - rand.next_int_n(64);
+                z += rand.next_int_n(64) - rand.next_int_n(64);
+                tries += 1;
+                if tries == 1000 {
+                    break;
+                }
+            }
+            return (x, z);
+        }
         let l = (0 - 256) >> 2;
         let i1 = (0 - 256) >> 2;
         let j1 = (0 + 256) >> 2;
@@ -411,5 +610,52 @@ impl ChunkProvider {
             }
         }
         (x, z)
+    }
+}
+
+#[cfg(test)]
+mod flat_tests {
+    use super::*;
+
+    /// `FlatGeneratorInfo.createFlatGeneratorFromString` on the presets of
+    /// `GuiFlatPresets` and on broken strings.
+    #[test]
+    fn flat_strings_parse_like_the_game() {
+        let d = FlatInfo::parse("");
+        assert_eq!(d, FlatInfo::default_info());
+        let c = FlatInfo::parse("2;7,2x3,2;1;village");
+        assert_eq!(c.layers, vec![(7, 0), (3, 0), (3, 0), (2, 0)]);
+        assert_eq!(c.biome, 1);
+        assert!(c.has("village"));
+        let t = FlatInfo::parse(
+            "2;7,230x1,5x3,2;3;stronghold,biome_1,decoration,dungeon,mineshaft",
+        );
+        assert_eq!(t.layers.len(), 237);
+        assert_eq!(t.biome, 3);
+        assert!(t.has("dungeon") && !t.has("village"));
+        let v = FlatInfo::parse("2;7,2x3,2;1;village(size=3 distance=5)");
+        assert_eq!(v.option("village", "size"), Some("3"));
+        assert_eq!(v.option("village", "distance"), Some("5"));
+        // version 0 (no biome or features): plains and a village
+        let o = FlatInfo::parse("0;7,3x1:2");
+        assert_eq!(o.layers, vec![(7, 0), (1, 2), (1, 2), (1, 2)]);
+        assert!(o.has("village"));
+        // unknown block ids become air, bad metadata 0
+        assert_eq!(FlatInfo::parse("2;7,999,1:20;1;").layers, vec![(7, 0), (0, 0), (1, 0)]);
+        // over 256 layers are cut, a bad layer gives the default
+        assert_eq!(FlatInfo::parse("2;300x1;1;").layers.len(), 256);
+        assert_eq!(FlatInfo::parse("2;ax1;1;"), FlatInfo::default_info());
+        assert_eq!(FlatInfo::parse("5;7;1;"), FlatInfo::default_info());
+    }
+
+    #[test]
+    fn a_flat_chunk_is_its_layers() {
+        let p = ChunkProvider::new_flat(1, "");
+        let c = p.provide_chunk(3, -2);
+        for col in [0usize, 77, 255] {
+            assert_eq!(&c.blocks[col * 256..col * 256 + 5], &[7, 3, 3, 2, 0]);
+        }
+        assert!(c.biomes.iter().all(|&b| b == 1));
+        assert_eq!(p.biome_at(1000, -5000), 1);
     }
 }

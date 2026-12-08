@@ -1035,6 +1035,29 @@ impl Structures {
                 stronghold_coords: Vec::new(),
             };
         }
+        if let Some(f) = &provider.flat {
+            // ChunkProviderFlat: the features asked for, in its order
+            let mut gens = Vec::new();
+            for (k, ty) in [
+                ("village", Type::Village),
+                ("biome_1", Type::Temple),
+                ("mineshaft", Type::Mineshaft),
+                ("stronghold", Type::Stronghold),
+            ] {
+                if f.has(k) {
+                    gens.push(g(ty));
+                }
+            }
+            return Structures {
+                gens,
+                seed: provider.seed,
+                stronghold_coords: if f.has("stronghold") {
+                    stronghold::find_coords(provider)
+                } else {
+                    Vec::new()
+                },
+            };
+        }
         Structures {
             gens: vec![
                 g(Type::Mineshaft),
@@ -1119,7 +1142,7 @@ impl Structures {
         }
         if let Some((ty, x, z)) = last_reseed {
             let (salt, dist, sep) = match ty {
-                Type::Village => (10387312i64, 32, 8),
+                Type::Village => (10387312i64, village::params(provider).1, 8),
                 _ => (14357617i64, 32, 8),
             };
             let (mut gx, mut gz) = (x, z);
@@ -1302,6 +1325,14 @@ pub fn find_biome_position(
     allowed: &[i32],
     r: &mut JavaRandom,
 ) -> Option<(i32, i32)> {
+    if let Some(f) = &provider.flat {
+        // WorldChunkManagerHell.findBiomePosition
+        if !allowed.contains(&(crate::world::biome::get_or_ocean(f.biome).id as i32)) {
+            return None;
+        }
+        let px = x - range + r.next_int_n(range * 2 + 1);
+        return Some((px, z - range + r.next_int_n(range * 2 + 1)));
+    }
     let x0 = (x - range) >> 2;
     let z0 = (z - range) >> 2;
     let x1 = (x + range) >> 2;

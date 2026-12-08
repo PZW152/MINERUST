@@ -138,8 +138,22 @@ struct Build<'a> {
 }
 
 /// `MapGenVillage.canSpawnStructureAtCoords`
+/// `MapGenVillage(Map)`: "size" (terrainType) and "distance" of a flat
+/// world's village feature; 0 and 32 otherwise.
+pub fn params(provider: &ChunkProvider) -> (i32, i32) {
+    let Some(f) = &provider.flat else {
+        return (0, 32);
+    };
+    // parseIntWithDefaultAndMax; the flat provider puts size 1 if missing
+    let p = |o: &str, d: i32, min: i32| {
+        f.option("village", o)
+            .map_or(d, |v| v.parse::<i32>().unwrap_or(d).max(min))
+    };
+    (p("size", 1, 0), p("distance", 32, 9))
+}
+
 pub fn can_spawn(provider: &ChunkProvider, seed: i64, x: i32, z: i32) -> bool {
-    let (dist, sep) = (32, 8);
+    let (dist, sep) = (params(provider).1, 8);
     let (mut gx, mut gz) = (x, z);
     if gx < 0 {
         gx -= dist - 1;
@@ -165,7 +179,7 @@ pub fn can_spawn(provider: &ChunkProvider, seed: i64, x: i32, z: i32) -> bool {
 
 /// `MapGenVillage$Start`
 pub fn start(provider: &ChunkProvider, r: &mut JavaRandom, cx: i32, cz: i32) -> Start {
-    let terrain = 0;
+    let terrain = params(provider).0;
     let mut weights = Vec::new();
     for (class, weight, lo, hi) in [
         (Class::House4, 4, 2 + terrain, 4 + terrain * 2),

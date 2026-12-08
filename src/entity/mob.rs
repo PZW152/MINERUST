@@ -6901,6 +6901,10 @@ fn can_spawn_here(w: &mut ServerWorld, m: &mut Mob, r: &mut JavaRandom) -> bool 
     };
     match m.kind {
         Kind::Slime => {
+            // WorldType.FLAT: three in four are turned away first
+            if w.provider.flat.is_some() && r.next_int_n(4) != 1 {
+                return false;
+            }
             let biome = w.biome(px, pz).id as i32;
             if biome == 6
                 && m.pos[1] > 50.0
