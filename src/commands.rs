@@ -223,6 +223,8 @@ const ENTITY_NAMES: [&str; 57] = [
 #[derive(Clone, Copy)]
 pub(super) enum Summoned {
     Mob(u32),
+    /// A boat or minecart, which a mob can ride
+    Vehicle(u32),
     Other,
 }
 
@@ -1417,10 +1419,22 @@ impl Sim {
         while rider.is_some() {
             let Some(r) = t.get("Riding").cloned() else { break };
             let below = self.summon_one(&r, p, false);
-            if let (Some(Summoned::Mob(up)), Some(Summoned::Mob(down))) = (rider, below) {
-                if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == up) {
-                    m.mount = Some(down);
+            match (rider, below) {
+                (Some(Summoned::Mob(up)), Some(Summoned::Mob(down))) => {
+                    if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == up) {
+                        m.mount = Some(down);
+                    }
                 }
+                // mountEntity on a boat or minecart
+                (Some(Summoned::Mob(up)), Some(Summoned::Vehicle(v))) => {
+                    if let Some(m) = self.mobs.list.iter_mut().find(|m| m.id == up) {
+                        m.riding = Some(v);
+                    }
+                    if let Some(b) = self.play.vehicles.iter_mut().find(|b| b.v.id() == v) {
+                        b.v.set_ridden(true);
+                    }
+                }
+                _ => {}
             }
             rider = below;
             t = r;
@@ -2018,7 +2032,7 @@ impl Sim {
             }
             // spawned even when set dead while reading (gone next tick)
             _ if self.mobs.projectile_from_nbt(&t).is_some() => Some(Summoned::Other),
-            _ if self.play.vehicle_from_nbt(&t) => Some(Summoned::Other),
+            _ if self.play.vehicle_from_nbt(&t) => Some(Summoned::Vehicle(self.play.vehicles.last()?.v.id())),
             _ => {
                 let id = self.mobs.from_nbt(&t)?;
                 if egg {
@@ -2622,6 +2636,60 @@ mod tests {
 
     /// CommandSummon (with a JsonToNBT data tag and a mount),
     /// CommandEnchant, CommandPlaySound, CommandTestFor,
+    /// A mob summoned with a minecart under Riding sits in it, and the
+    /// save keeps the cart inside the mob's tag (not on its own), so it
+    /// comes back seated.
+    #[test]
+    fn mob_in_minecart_summoned_and_saved() {
+        use crate::entity::vehicle::Vehicle;
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        for _ in 0..20 {
+            sim.step(&[], &mut Vec::new());
+        }
+        let m = run(&mut sim, "/summon Villager ~2 ~ ~ {Riding:{id:MinecartRideable}}");
+        assert_eq!(m[0].key, "commands.summon.success");
+        let cart = sim
+            .play
+            .vehicles
+            .iter()
+            .find(|b| matches!(b.v, Vehicle::Cart(_)))
+            .expect("a cart");
+        let cid = cart.v.id();
+        assert!(cart.v.ridden());
+        let v = sim.mobs.list.iter().find(|m| m.kind == crate::entity::mob::Kind::Villager).unwrap();
+        assert_eq!(v.riding, Some(cid));
+        let p = v.pos;
+        let (cx, cz) = ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
+        let (_, ents) = Sim::chunk_lists(&sim.play, &sim.mobs, cx, cz, 0);
+        assert!(!ents.iter().any(|e| e.string("id") == Some("MinecartRideable")), "not saved alone");
+        let vt = ents.iter().find(|e| e.string("id") == Some("Villager")).unwrap();
+        assert_eq!(vt.get("Riding").and_then(|r| r.string("id")), Some("MinecartRideable"));
+        // read back into a fresh world
+        let (mut back, _) = Sim::new(&cfg);
+        let play = &mut back.play;
+        let top = back
+            .mobs
+            .from_nbt_with_mounts(vt, &mut |t| {
+                play.vehicle_from_nbt(t).then(|| {
+                    let v = &mut play.vehicles.last_mut().unwrap().v;
+                    v.set_ridden(true);
+                    v.id()
+                })
+            })
+            .unwrap();
+        let cart = back.play.vehicles.last().unwrap();
+        assert!(cart.v.ridden());
+        assert_eq!(back.mobs.list.iter().find(|m| m.id == top).unwrap().riding, Some(cart.v.id()));
+    }
+
     /// CommandTestForBlock and CommandMessage.
     #[test]
     fn summon_enchant_and_friends() {

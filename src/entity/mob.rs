@@ -5136,8 +5136,13 @@ impl Mobs {
 
     /// `Entity.writeToNBTOptional` for a chunk: nothing for a mob another
     /// mob rides (it is saved inside its rider), and a rider carries its
-    /// mount under `Riding` (`writeMountToNBT`), all the way down.
-    pub fn to_nbt_with_mounts(&self, m: &Mob) -> Option<crate::world::anvil::Nbt> {
+    /// mount under `Riding` (`writeMountToNBT`), all the way down; the
+    /// last one's boat or minecart (`vehicle`) goes under its `Riding` too.
+    pub fn to_nbt_with_mounts(
+        &self,
+        m: &Mob,
+        vehicle: &dyn Fn(u32) -> Option<crate::world::anvil::Nbt>,
+    ) -> Option<crate::world::anvil::Nbt> {
         if self.list.iter().any(|r| r.mount == Some(m.id) && r.health > 0.0) {
             return None;
         }
@@ -5148,7 +5153,7 @@ impl Mobs {
                 _ => break,
             }
         }
-        let mut tag: Option<crate::world::anvil::Nbt> = None;
+        let mut tag: Option<crate::world::anvil::Nbt> = chain.last().unwrap().riding.and_then(vehicle);
         for x in chain.into_iter().rev() {
             let mut t = Self::to_nbt(x);
             if let (Some(below), crate::world::anvil::Nbt::Compound(v)) = (tag.take(), &mut t) {
@@ -5161,12 +5166,25 @@ impl Mobs {
 
     /// Reads a mob and the mounts under its `Riding`
     /// (`AnvilChunkLoader.readChunkFromNBT`: each one created, added and
-    /// mounted by the one above).
-    pub fn from_nbt_with_mounts(&mut self, t: &crate::world::anvil::Nbt) -> Option<u32> {
+    /// mounted by the one above). A boat or minecart under the last one
+    /// is made by `vehicle`, which gives its id.
+    pub fn from_nbt_with_mounts(
+        &mut self,
+        t: &crate::world::anvil::Nbt,
+        vehicle: &mut dyn FnMut(&crate::world::anvil::Nbt) -> Option<u32>,
+    ) -> Option<u32> {
         let top = self.from_nbt(t)?;
         let (mut rider, mut tag) = (top, t);
         while let Some(r) = tag.get("Riding") {
-            let Some(mid) = self.from_nbt(r) else { break };
+            let Some(mid) = self.from_nbt(r) else {
+                // mountEntity: the mob sits in the vehicle
+                if let Some(vid) = vehicle(r) {
+                    if let Some(m) = self.list.iter_mut().find(|m| m.id == rider) {
+                        m.riding = Some(vid);
+                    }
+                }
+                break;
+            };
             if let Some(m) = self.list.iter_mut().find(|m| m.id == rider) {
                 m.mount = Some(mid);
             }

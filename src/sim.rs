@@ -3444,6 +3444,20 @@ impl Sim {
         dim: i32,
     ) -> (Vec<crate::world::anvil::Nbt>, Vec<crate::world::anvil::Nbt>) {
         let tiles = play.tiles_nbt(cx, cz);
+        // a boat or minecart a mob sits in is saved under the mob's Riding
+        // (writeToNBTOptional: nothing while riddenByEntity is set)
+        let ridden: std::collections::HashSet<u32> = mobs
+            .list
+            .iter()
+            .filter(|m| m.health > 0.0)
+            .filter_map(|m| m.riding)
+            .collect();
+        let vehicle = |id: u32| {
+            play.vehicles
+                .iter()
+                .find(|b| b.v.id() == id && !b.v.dead())
+                .map(|b| b.to_nbt(dim))
+        };
         let mut entities: Vec<crate::world::anvil::Nbt> = mobs
             .list
             .iter()
@@ -3452,11 +3466,22 @@ impl Sim {
                     && (m.pos[0].floor() as i32) >> 4 == cx
                     && (m.pos[2].floor() as i32) >> 4 == cz
             })
-            .filter_map(|m| mobs.to_nbt_with_mounts(m))
+            .filter_map(|m| mobs.to_nbt_with_mounts(m, &vehicle))
             .collect();
         entities.extend(play.items_nbt(cx, cz, dim));
         entities.extend(play.falling_nbt(cx, cz, dim));
-        entities.extend(play.vehicles_nbt(cx, cz, dim));
+        entities.extend(
+            play.vehicles
+                .iter()
+                .filter(|b| {
+                    let p = b.v.e().pos;
+                    b.saved()
+                        && !ridden.contains(&b.v.id())
+                        && (p[0].floor() as i32) >> 4 == cx
+                        && (p[2].floor() as i32) >> 4 == cz
+                })
+                .map(|b| b.to_nbt(dim)),
+        );
         entities.extend(mobs.projectiles_nbt(cx, cz, dim));
         (tiles, entities)
     }
@@ -3752,7 +3777,14 @@ impl Sim {
                     self.play.falling_from_nbt(e);
                 } else if self.mobs.projectile_from_nbt(e).is_some() {
                 } else if !self.play.vehicle_from_nbt(e) {
-                    let _ = self.mobs.from_nbt_with_mounts(e);
+                    let play = &mut self.play;
+                    let _ = self.mobs.from_nbt_with_mounts(e, &mut |t| {
+                        play.vehicle_from_nbt(t).then(|| {
+                            let v = &mut play.vehicles.last_mut().unwrap().v;
+                            v.set_ridden(true);
+                            v.id()
+                        })
+                    });
                 }
             }
         }
@@ -9610,12 +9642,12 @@ mod tests {
         let spider = mobs.spawn(Kind::Spider, [0.5, 70.0, 0.5], 0.0, &mut r);
         let skel = mobs.spawn(Kind::Skeleton, [0.5, 70.0, 0.5], 0.0, &mut r);
         mobs.list.iter_mut().find(|m| m.id == skel).unwrap().mount = Some(spider);
-        let tags: Vec<_> = mobs.list.iter().filter_map(|m| mobs.to_nbt_with_mounts(m)).collect();
+        let tags: Vec<_> = mobs.list.iter().filter_map(|m| mobs.to_nbt_with_mounts(m, &|_| None)).collect();
         assert_eq!(tags.len(), 1, "the spider is inside the skeleton's entry");
         assert_eq!(tags[0].string("id"), Some("Skeleton"));
         assert_eq!(tags[0].get("Riding").and_then(|t| t.string("id")), Some("Spider"));
         let mut back = Mobs::default();
-        let top = back.from_nbt_with_mounts(&tags[0]).unwrap();
+        let top = back.from_nbt_with_mounts(&tags[0], &mut |_| None).unwrap();
         let rider = back.list.iter().find(|m| m.id == top).unwrap();
         let under = back.list.iter().find(|m| Some(m.id) == rider.mount).unwrap();
         assert_eq!(under.kind, Kind::Spider);

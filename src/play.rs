@@ -3604,18 +3604,6 @@ impl Play {
         }
     }
 
-    /// The boats and minecarts of a chunk.
-    pub fn vehicles_nbt(&self, cx: i32, cz: i32, dim: i32) -> Vec<crate::world::anvil::Nbt> {
-        self.vehicles
-            .iter()
-            .filter(|b| {
-                let p = b.v.e().pos;
-                b.saved() && (p[0].floor() as i32) >> 4 == cx && (p[2].floor() as i32) >> 4 == cz
-            })
-            .map(|b| b.to_nbt(dim))
-            .collect()
-    }
-
     /// An `EntityBoat` or `EntityMinecart` from a save; false for other ids.
     pub fn vehicle_from_nbt(&mut self, t: &crate::world::anvil::Nbt) -> bool {
         let id = crate::entity::vehicle::VEHICLE_ID | self.next_item;
