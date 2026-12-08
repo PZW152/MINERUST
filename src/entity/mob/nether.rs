@@ -181,6 +181,8 @@ pub enum Impact {
     Block([i32; 3], [i32; 3]),
     Player,
     Mob(u32),
+    /// A boat, minecart, painting or item frame
+    Other(u32),
 }
 
 /// `EntityFireball.onUpdate`; returns the impact if there was one.
@@ -189,6 +191,7 @@ pub fn tick_fireball(
     w: &ServerWorld,
     player: &PlayerInfo,
     mobs: &[Mob],
+    others: &[(u32, Aabb)],
 ) -> Option<(Impact, [f64; 3])> {
     f.prev_pos = f.pos;
     f.ticks += 1;
@@ -222,6 +225,14 @@ pub fn tick_fireball(
             let d = dist(v);
             if best.as_ref().map_or(true, |b| d < b.1 || b.1 == 0.0) {
                 best = Some((Impact::Mob(m.id), d));
+            }
+        }
+    }
+    for (id, bb) in others {
+        if let Some(v) = crate::entity::raytrace::calculate_intercept(&grow(bb), from, end) {
+            let d = dist(v);
+            if best.as_ref().map_or(true, |b| d < b.1 || b.1 == 0.0) {
+                best = Some((Impact::Other(*id), d));
             }
         }
     }

@@ -9,7 +9,8 @@
 
 ## 2026-11-30
 
-- Arrows, snowballs, eggs and ender pearls hit boats, minecarts, paintings and item frames instead of flying through them (canBeCollidedWith): a painting breaks and drops, an item frame lets go of its item, a boat or minecart rocks and takes the arrow's damage (a creative player's arrow breaks it at once), and the arrow stops there
+- Ghast and blaze fireballs and wither skulls hit boats, minecarts, paintings and item frames too, damaging them (and blowing up there for the big ones) instead of passing through
+- `4263a70` - Arrows, snowballs, eggs and ender pearls hit boats, minecarts, paintings and item frames instead of flying through them (canBeCollidedWith): a painting breaks and drops, an item frame lets go of its item, a boat or minecart rocks and takes the arrow's damage (a creative player's arrow breaks it at once), and the arrow stops there
 - `555fc6e` - Leaving the world while in a minecart, a boat or on a pig or horse saves the mount with the player (level.dat Player.Riding, not in its chunk), and the next time the world opens it is there again with the player on it, as vanilla does at login (ServerConfigurationManager)
 - `fa9f07f` - Mobs in minecarts and boats stay in them across a save: the vehicle is written under the mob's Riding tag instead of on its own (writeToNBTOptional skips a ridden entity) and the mob is seated again when the chunk loads; /summon (and spawner data) with Riding:{id:MinecartRideable} or Boat puts the mob in the vehicle
 - `6d14cf8` - Thrown things count as their thrower's attack (causeThrownDamage): a mob hit by a snow golem's snowball turns on the snow golem, one hit by the player's snowball or egg goes for the player, and a player's arrow, snowball or egg angers every zombie pigman within 32 blocks, as a punch already did; arrows and thrown things also set the old-AI mobs (spiders, pigmen, blazes...) on the player like a blow (EntityMob.attackEntityFrom)

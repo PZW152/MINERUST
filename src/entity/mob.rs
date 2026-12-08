@@ -4120,7 +4120,7 @@ impl Mobs {
         // EntityFireball.onUpdate
         let mut k = 0;
         while k < self.fireballs.len() {
-            let hit = nether::tick_fireball(&mut self.fireballs[k], w, player, &self.list);
+            let hit = nether::tick_fireball(&mut self.fireballs[k], w, player, &self.list, &self.hit_boxes);
             let gone = self.fireballs[k].ticks_alive() > 600;
             match hit {
                 Some((imp, at)) if self.fireballs[k].wither > 0 => {
@@ -4162,6 +4162,11 @@ impl Mobs {
                                     s.health = (s.health + 5.0).min(s.max_health());
                                 }
                             }
+                        }
+                        // causeMobDamage(shooter) 8, or magic 5 without one
+                        nether::Impact::Other(id) => {
+                            let amount = if f.shooter_id() != u32::MAX { 8.0 } else { 5.0 };
+                            out.vehicle_hits.push((id, amount, false));
                         }
                         nether::Impact::Block(..) => {}
                     }
@@ -4218,6 +4223,9 @@ impl Mobs {
                                     }
                                 }
                             }
+                        }
+                        nether::Impact::Other(id) => {
+                            out.vehicle_hits.push((id, if f.small { 5.0 } else { 6.0 }, f.by_player));
                         }
                         nether::Impact::Block(c, side) => {
                             if f.small {
