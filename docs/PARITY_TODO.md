@@ -37,7 +37,6 @@ AI：
       吸收與生命提升、凋零骷髏與洞穴蜘蛛打其他生物時的效果
 - [ ] 生物裝備耗損到壞掉時保留數量 0 的物品堆（原版行為）
 - [ ] 實體依區塊分組（`Chunk.entityLists`），影響 `getEntitiesWithinAABB` 的順序與推擠的順序
-- [ ] 生物的 `PortalCooldown` 還不存檔（`Entity.travelToDimension` 其餘已完成）
 
 ## 3. 方塊與世界
 

@@ -5101,6 +5101,8 @@ impl Mobs {
                 "Rotation",
                 list(vec![Nbt::Float(m.yaw), Nbt::Float(m.pitch)]),
             ),
+            // Entity.writeToNBT: timeUntilPortal
+            ("PortalCooldown", Nbt::Int(m.time_until_portal)),
             ("HealF", Nbt::Float(m.health)),
             ("Health", Nbt::Short(m.health.ceil() as i16)),
             ("PersistenceRequired", Nbt::Byte(m.persistent as i8)),
@@ -5325,6 +5327,7 @@ impl Mobs {
             Kind::PigZombie => m.anger = t.int("Anger").unwrap_or(0) as i32,
             _ => {}
         }
+        m.time_until_portal = t.int("PortalCooldown").unwrap_or(0) as i32;
         if let Some(h) = t.float("HealF").or_else(|| t.float("Health")) {
             if h > 0.0 {
                 m.health = h as f32;
