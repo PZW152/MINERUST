@@ -6959,7 +6959,7 @@ pub fn slime_chunk(seed: i64, cx: i32, cz: i32) -> bool {
 }
 
 /// `getCanSpawnHere` of each mob for natural spawning.
-fn can_spawn_here(w: &mut ServerWorld, m: &mut Mob, r: &mut JavaRandom) -> bool {
+pub fn can_spawn_here(w: &mut ServerWorld, m: &mut Mob, r: &mut JavaRandom) -> bool {
     let (px, py, pz) = (
         math::floor_double(m.pos[0]),
         math::floor_double(m.bb.min[1]),

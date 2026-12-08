@@ -880,6 +880,24 @@ pub fn mob(
     mob_at(out, translucent, tex, block, item, m, rel, &base, partial, light);
 }
 
+/// `RenderManager.renderEntityWithPosYaw` under a transform of the
+/// caller's (`TileEntityMobSpawnerRenderer.renderMob`).
+#[allow(clippy::too_many_arguments)]
+pub fn mob_in(
+    out: &mut Vec<Vertex>,
+    translucent: &mut Vec<Vertex>,
+    tex: &dyn Fn(&str) -> Option<Tex>,
+    block: &dyn Fn(&mut Vec<Vertex>, u8, u8, &Mat4, [u8; 4]),
+    item: &dyn Fn(&mut Vec<Vertex>, crate::item::Stack, &Mat4, [u8; 4]),
+    m: &MobView,
+    rel: [f32; 3],
+    base: &Mat4,
+    partial: f32,
+    light: [u8; 4],
+) {
+    mob_at(out, translucent, tex, block, item, m, rel, base, partial, light);
+}
+
 /// `GuiInventory.func_147046_a` for a mob (the horse of
 /// `GuiScreenHorseInventory`): `(x, y)` its feet in GUI pixels, `scale`,
 /// and the mouse offsets that turn it. GUI-space quads, GUI-lit.

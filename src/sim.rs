@@ -31,6 +31,111 @@ mod bed;
 pub mod commands;
 pub use commands::PLAYER_NAME;
 
+/// What the client draws of a mob.
+pub fn mob_view(m: &crate::entity::mob::Mob) -> MobView {
+    MobView {
+        id: m.id,
+        kind: m.kind,
+        pos: m.pos,
+        prev: m.prev_pos,
+        body_yaw: m.body_yaw,
+        prev_body_yaw: m.prev_body_yaw,
+        head_yaw: m.head_yaw,
+        prev_head_yaw: m.prev_head_yaw,
+        body_head: m.head_yaw,
+        body_ticks: 0,
+        pitch: m.pitch,
+        prev_pitch: m.prev_pitch,
+        limb_swing: m.limb_swing,
+        limb_amount: m.limb_amount,
+        prev_limb_amount: m.prev_limb_amount,
+        swing: m.swing,
+        prev_swing: m.prev_swing,
+        hurt_time: m.hurt_time,
+        death_time: m.death_time,
+        ticks: m.ticks,
+        variant: m.variant,
+        sheared: m.sheared,
+        fuse: m.fuse,
+        prev_fuse: m.prev_fuse,
+        wing: m.wing,
+        prev_wing: m.prev_wing,
+        wing_dest: [m.prev_wing_dest, m.wing_dest],
+        eat_timer: m.eat_timer,
+        fire: m.fire > 0,
+        potion: (m.potions.potion_color, m.potions.potion_ambient),
+        squish: [m.prev_squish, m.squish],
+        sq: [m.prev_sq, m.sq],
+        flags: m.tamed as u32
+            | (m.sitting as u32) << 1
+            | (m.angry as u32) << 2
+            | (m.hanging as u32) << 3
+            | (m.is_child() as u32) << 4
+            | (m.zombie_villager as u32) << 5
+            | ((m.conversion >= 0) as u32) << 6
+            | (m.saddled as u32) << 7
+            | (m.powered as u32) << 8
+            // Entity flag 5 (isInvisible)
+            | (m.potions.invisible as u32) << 9
+            | (m.sneaking as u32) << 10
+            | (m.sprinting as u32) << 11,
+        carried: [m.carried, m.carried_meta],
+        attack_timer: m.attack_timer,
+        equipment: m.equipment,
+        health: m.health,
+        ring: if m.kind == crate::entity::mob::Kind::EnderDragon {
+            m.ring.to_vec()
+        } else {
+            Vec::new()
+        },
+        ring_index: m.ring_index,
+        net_at: m.net.at,
+        net_yaw: m.net.yaw,
+        net_pitch: m.net.pitch,
+        net_seq: m.net.seq,
+        net_head: m.net.head,
+        yaw: m.yaw,
+        incs: 0,
+        custom_name: m.custom_name.clone(),
+        ridden: m.ridden_by_player,
+        horse_flags: m.horse_flags,
+        horse_armor: m.horse_armor,
+        // EntityHorse.getHorseSize
+        horse_size: if m.growing_age >= 0 {
+            1.0
+        } else {
+            0.5 + (-24000 - m.growing_age) as f32 / -24000.0 * 0.5
+        },
+        hanim: [0.0; 6],
+        tail_counter: 0,
+        max_health: m.max_health(),
+        wither_invul: m.wither.invul,
+        wolf_wet: m.wolf_wet,
+        shake: m.shake,
+        begging: m.begging,
+        head_course: [0.0; 2],
+        wither_heads: [m.wither.prev_heads, m.wither.heads],
+        hold_rose: 0,
+        mount: m.mount,
+        leash: m.leash.map(|l| match l {
+            crate::entity::mob::Leash::Player => LeashView::Player,
+            crate::entity::mob::Leash::Knot(b) => LeashView::Knot([
+                b[0] as f64 + 0.5,
+                b[1] as f64 + 0.5,
+                b[2] as f64 + 0.5,
+            ]),
+        }),
+        bb: [
+            m.bb.min[0],
+            m.bb.min[1],
+            m.bb.min[2],
+            m.bb.max[0],
+            m.bb.max[1],
+            m.bb.max[2],
+        ],
+    }
+}
+
 /// What a `GuiCommandBlock` edits: a command block or a command block
 /// minecart (`getCommandBlockType` 0 and 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +312,12 @@ pub enum Event {
     /// `GuiCommandBlock` for a command block: its command and last output
     /// (chat JSON).
     OpenCommandBlock(CmdTarget, String, Option<String>),
+    /// The spawners near the player and what turns in each
+    /// (`getEntityToRender`), when the set changed.
+    Spawners(Vec<([i32; 3], Option<Box<MobView>>)>),
+    /// A spawner's `playAuxSFX(2004)` (a mob came out) or its
+    /// `resetTimer` block event (1: the client's delay goes to the minimum).
+    SpawnerEvent([i32; 3], i32, i32),
     /// `S33PacketUpdateSign`
     SignText([i32; 3], [String; 4]),
     /// `S02PacketChat`
@@ -701,6 +812,8 @@ pub struct Sim {
     /// one the player right-clicked.
     pub(crate) cart_commands_due: Vec<u32>,
     pub(crate) open_command_cart: Option<u32>,
+    /// The spawners last sent to the client.
+    spawners_sent: Vec<([i32; 3], String)>,
     /// The command block running a command (`ICommandSender`): its
     /// position and name.
     pub(crate) cmd_sender: Option<([i32; 3], String)>,
@@ -960,6 +1073,7 @@ impl Sim {
             command_blocks_due: Vec::new(),
             cart_commands_due: Vec::new(),
             open_command_cart: None,
+            spawners_sent: Vec::new(),
             cmd_sender: None,
             sidebar_sent: None,
             list_sent: None,
@@ -2028,6 +2142,141 @@ impl Sim {
         self.scoreboard.formatted(commands::PLAYER_NAME)
     }
 
+    /// `TileEntityMobSpawner.updateEntity` → `MobSpawnerBaseLogic
+    /// .updateSpawner` on the server: while a player is near, the delay
+    /// runs down, then up to `spawnCount` mobs try a spot within
+    /// `spawnRange` (as `getCanSpawnHere` allows), unless `maxNearbyEntities`
+    /// of that kind are around already.
+    fn tick_spawners(&mut self, events: &mut Vec<Event>) {
+        use crate::entity::mob::Kind;
+        use crate::play::Tile;
+        let feet = self.play.player.0;
+        let mut spawners: Vec<([i32; 3], String)> = self
+            .play
+            .tiles
+            .iter()
+            .filter_map(|(p, t)| match t {
+                Tile::Spawner { mob, .. } => Some((*p, mob.clone())),
+                _ => None,
+            })
+            .collect();
+        spawners.sort();
+        // the client's TileEntityMobSpawner for the ones in sight
+        let near: Vec<([i32; 3], String)> = spawners
+            .iter()
+            .filter(|(p, _)| {
+                self.world.peek_block(p[0], p[1], p[2]) == crate::block::MOB_SPAWNER
+                    && (p[0] as f64 - feet[0]).abs() < 160.0
+                    && (p[2] as f64 - feet[2]).abs() < 160.0
+            })
+            .cloned()
+            .collect();
+        if near != self.spawners_sent {
+            let list = near
+                .iter()
+                .map(|(p, mob)| {
+                    let view = Kind::from_id(mob).map(|k| {
+                        Box::new(mob_view(&crate::entity::mob::Mob::new(0, k, [0.0; 3], 0.0, 0)))
+                    });
+                    (*p, view)
+                })
+                .collect();
+            events.push(Event::Spawners(list));
+            self.spawners_sent = near;
+        }
+        for (p, _) in spawners {
+            if self.world.peek_block(p[0], p[1], p[2]) != crate::block::MOB_SPAWNER {
+                continue;
+            }
+            let Some(Tile::Spawner { mob, delay, cfg }) = self.play.tiles.get(&p).cloned() else {
+                continue;
+            };
+            let [min, max, count, max_near, range, spread] = cfg;
+            // isActivated: getClosestPlayer(centre, range)
+            let d = [
+                feet[0] - (p[0] as f64 + 0.5),
+                feet[1] - (p[1] as f64 + 0.5),
+                feet[2] - (p[2] as f64 + 0.5),
+            ];
+            let r = range as f64;
+            if self.splayer.dead || d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= r * r {
+                continue;
+            }
+            let mut rnd = std::mem::replace(&mut self.world.rand, JavaRandom::new(0));
+            let mut delay = delay;
+            let reset = |rnd: &mut JavaRandom| if max <= min { min } else { min + rnd.next_int_n(max - min) };
+            if delay == -1 {
+                delay = reset(&mut rnd);
+                events.push(Event::SpawnerEvent(p, 1, 0));
+            }
+            if delay > 0 {
+                delay -= 1;
+            } else {
+                let mut spawned = false;
+                let mut stop = false;
+                // EntityList.createEntityByName: only mobs here
+                if let Some(kind) = Kind::from_id(&mob) {
+                    for _ in 0..count {
+                        // getEntitiesWithinAABB(class, box.expand(range * 2, 4, range * 2))
+                        let e = (spread * 2) as f64;
+                        let (lo, hi) = (
+                            [p[0] as f64 - e, p[1] as f64 - 4.0, p[2] as f64 - e],
+                            [(p[0] + 1) as f64 + e, (p[1] + 1) as f64 + 4.0, (p[2] + 1) as f64 + e],
+                        );
+                        let same = |k: Kind| {
+                            k == kind
+                                || matches!(
+                                    (kind, k),
+                                    (Kind::Zombie, Kind::PigZombie)
+                                        | (Kind::Spider, Kind::CaveSpider)
+                                        | (Kind::Slime, Kind::MagmaCube)
+                                )
+                        };
+                        let n = self
+                            .mobs
+                            .list
+                            .iter()
+                            .filter(|m| {
+                                !m.dead
+                                    && same(m.kind)
+                                    && (0..3).all(|a| m.bb.min[a] < hi[a] && m.bb.max[a] > lo[a])
+                            })
+                            .count() as i32;
+                        if n >= max_near {
+                            delay = reset(&mut rnd);
+                            events.push(Event::SpawnerEvent(p, 1, 0));
+                            stop = true;
+                            break;
+                        }
+                        let x = p[0] as f64 + (rnd.next_double() - rnd.next_double()) * spread as f64;
+                        let y = (p[1] + rnd.next_int_n(3) - 1) as f64;
+                        let z = p[2] as f64 + (rnd.next_double() - rnd.next_double()) * spread as f64;
+                        let yaw = rnd.next_float() * 360.0;
+                        let mut m = self.mobs.make(kind, [x, y, z], yaw);
+                        if crate::entity::mob::can_spawn_here(&mut self.world, &mut m, &mut rnd) {
+                            // spawnEntity: onSpawnWithEgg(null), then the world
+                            let cx = crate::entity::mob::SpawnCtx::of(&mut self.world, m.pos);
+                            m.on_spawn_group(&mut rnd, &cx, &mut None);
+                            let id = m.id;
+                            self.mobs.list.push(m);
+                            self.mobs.finish_jockey(id, &mut rnd, &cx);
+                            events.push(Event::SpawnerEvent(p, 0, 0));
+                            spawned = true;
+                        }
+                    }
+                }
+                if spawned && !stop {
+                    delay = reset(&mut rnd);
+                    events.push(Event::SpawnerEvent(p, 1, 0));
+                }
+            }
+            self.world.rand = rnd;
+            if let Some(Tile::Spawner { delay: d, .. }) = self.play.tiles.get_mut(&p) {
+                *d = delay;
+            }
+        }
+    }
+
     /// The scoreboard's share of the player's tick: stat criteria
     /// (`addStat`), health (`onUpdate`, when health plus absorption
     /// changes), and the sidebar for the client when it changed.
@@ -2793,6 +3042,7 @@ impl Sim {
         }
         self.play = play;
         self.run_command_blocks();
+        self.tick_spawners(events);
         if let Some(p) = self.play.open_command_block.take() {
             if let Some(crate::play::Tile::CommandBlock { command, last_output, .. }) =
                 self.play.tiles.get(&p)
@@ -5250,107 +5500,7 @@ impl Sim {
                 };
                 self.tracked(feet, m.pos, range)
             })
-            .map(|m| MobView {
-                id: m.id,
-                kind: m.kind,
-                pos: m.pos,
-                prev: m.prev_pos,
-                body_yaw: m.body_yaw,
-                prev_body_yaw: m.prev_body_yaw,
-                head_yaw: m.head_yaw,
-                prev_head_yaw: m.prev_head_yaw,
-                body_head: m.head_yaw,
-                body_ticks: 0,
-                pitch: m.pitch,
-                prev_pitch: m.prev_pitch,
-                limb_swing: m.limb_swing,
-                limb_amount: m.limb_amount,
-                prev_limb_amount: m.prev_limb_amount,
-                swing: m.swing,
-                prev_swing: m.prev_swing,
-                hurt_time: m.hurt_time,
-                death_time: m.death_time,
-                ticks: m.ticks,
-                variant: m.variant,
-                sheared: m.sheared,
-                fuse: m.fuse,
-                prev_fuse: m.prev_fuse,
-                wing: m.wing,
-                prev_wing: m.prev_wing,
-                wing_dest: [m.prev_wing_dest, m.wing_dest],
-                eat_timer: m.eat_timer,
-                fire: m.fire > 0,
-                potion: (m.potions.potion_color, m.potions.potion_ambient),
-                squish: [m.prev_squish, m.squish],
-                sq: [m.prev_sq, m.sq],
-                flags: m.tamed as u32
-                    | (m.sitting as u32) << 1
-                    | (m.angry as u32) << 2
-                    | (m.hanging as u32) << 3
-                    | (m.is_child() as u32) << 4
-                    | (m.zombie_villager as u32) << 5
-                    | ((m.conversion >= 0) as u32) << 6
-                    | (m.saddled as u32) << 7
-                    | (m.powered as u32) << 8
-                    // Entity flag 5 (isInvisible)
-                    | (m.potions.invisible as u32) << 9
-                    | (m.sneaking as u32) << 10
-                    | (m.sprinting as u32) << 11,
-                carried: [m.carried, m.carried_meta],
-                attack_timer: m.attack_timer,
-                equipment: m.equipment,
-                health: m.health,
-                ring: if m.kind == crate::entity::mob::Kind::EnderDragon {
-                    m.ring.to_vec()
-                } else {
-                    Vec::new()
-                },
-                ring_index: m.ring_index,
-                net_at: m.net.at,
-                net_yaw: m.net.yaw,
-                net_pitch: m.net.pitch,
-                net_seq: m.net.seq,
-                net_head: m.net.head,
-                yaw: m.yaw,
-                incs: 0,
-                custom_name: m.custom_name.clone(),
-                ridden: m.ridden_by_player,
-                horse_flags: m.horse_flags,
-                horse_armor: m.horse_armor,
-                // EntityHorse.getHorseSize
-                horse_size: if m.growing_age >= 0 {
-                    1.0
-                } else {
-                    0.5 + (-24000 - m.growing_age) as f32 / -24000.0 * 0.5
-                },
-                hanim: [0.0; 6],
-                tail_counter: 0,
-                max_health: m.max_health(),
-                wither_invul: m.wither.invul,
-                wolf_wet: m.wolf_wet,
-                shake: m.shake,
-                begging: m.begging,
-                head_course: [0.0; 2],
-                wither_heads: [m.wither.prev_heads, m.wither.heads],
-                hold_rose: 0,
-                mount: m.mount,
-                leash: m.leash.map(|l| match l {
-                    crate::entity::mob::Leash::Player => LeashView::Player,
-                    crate::entity::mob::Leash::Knot(b) => LeashView::Knot([
-                        b[0] as f64 + 0.5,
-                        b[1] as f64 + 0.5,
-                        b[2] as f64 + 0.5,
-                    ]),
-                }),
-                bb: [
-                    m.bb.min[0],
-                    m.bb.min[1],
-                    m.bb.min[2],
-                    m.bb.max[0],
-                    m.bb.max[1],
-                    m.bb.max[2],
-                ],
-            })
+            .map(mob_view)
             .collect();
         let arrows: Vec<ArrowView> = self
             .mobs

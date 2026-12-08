@@ -375,6 +375,9 @@ pub struct Game {
     /// `GuiEditSign`: the sign, its lines, the line edited, `updateCounter`.
     sign_edit: Option<([i32; 3], [String; 4], usize, i32)>,
     cmd_block_gui: Option<crate::gui_command_block::GuiCommandBlock>,
+    /// The client's `MobSpawnerBaseLogic` of each spawner in sight: the
+    /// mob that turns in it, `spawnDelay`, `mobRotation` and the previous.
+    spawners: Vec<ClientSpawner>,
     /// `TileEntityChest.prevLidAngle` / `lidAngle` of the chests that move.
     chest_lids: HashMap<[i32; 3], [f32; 2]>,
     /// `GuiNewChat` and the open `GuiChat`.
@@ -800,6 +803,7 @@ impl Game {
             ),
             sign_edit: None,
             cmd_block_gui: None,
+            spawners: Vec::new(),
             third_person: 0,
             loading: 0,
             p_body: [0.0; 2],
@@ -1926,6 +1930,38 @@ impl Game {
                 Event::Skull(p, k, r) => {
                     self.skulls.insert(p, (k, r));
                 }
+                Event::Spawners(list) => {
+                    let old = std::mem::take(&mut self.spawners);
+                    self.spawners = list
+                        .into_iter()
+                        .map(|(pos, view)| {
+                            let was = old.iter().find(|s| s.pos == pos);
+                            ClientSpawner {
+                                pos,
+                                view,
+                                delay: was.map_or(20, |s| s.delay),
+                                rot: was.map_or(0.0, |s| s.rot),
+                                prev_rot: was.map_or(0.0, |s| s.prev_rot),
+                            }
+                        })
+                        .collect();
+                }
+                Event::SpawnerEvent(p, kind, _) => {
+                    if kind == 1 {
+                        // setDelayToMin
+                        if let Some(s) = self.spawners.iter_mut().find(|s| s.pos == p) {
+                            s.delay = 200;
+                        }
+                    } else {
+                        // RenderGlobal.playAuxSFX 2004
+                        for _ in 0..20 {
+                            let mut c = |r: &mut JavaRandom, v: i32| v as f64 + 0.5 + (r.next_float() as f64 - 0.5) * 2.0;
+                            let q = [c(&mut self.rng, p[0]), c(&mut self.rng, p[1]), c(&mut self.rng, p[2])];
+                            self.particles.smoke(q, [0.0; 3], false);
+                            self.particles.flame(q, [0.0; 3]);
+                        }
+                    }
+                }
                 Event::OpenCommandBlock(p, cmd, out) => {
                     // EntityPlayerSP.displayGUIEditSign: GuiCommandBlock
                     let (w, h) = self.gui_size();
@@ -2657,6 +2693,32 @@ impl Game {
         }
         if let Some(g) = self.cmd_block_gui.as_mut() {
             g.tick();
+        }
+        // MobSpawnerBaseLogic.updateSpawner on the client: smoke and flame
+        // while a player (eyes) is within 16, the delay down and the mob
+        // turning faster as it nears 0
+        let eye = [self.player.pos[0], self.player.pos[1] + 1.62, self.player.pos[2]];
+        for s in &mut self.spawners {
+            let d = [
+                eye[0] - (s.pos[0] as f64 + 0.5),
+                eye[1] - (s.pos[1] as f64 + 0.5),
+                eye[2] - (s.pos[2] as f64 + 0.5),
+            ];
+            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= 256.0 {
+                continue;
+            }
+            let q = [
+                s.pos[0] as f64 + self.rng.next_float() as f64,
+                s.pos[1] as f64 + self.rng.next_float() as f64,
+                s.pos[2] as f64 + self.rng.next_float() as f64,
+            ];
+            self.particles.smoke(q, [0.0; 3], false);
+            self.particles.flame(q, [0.0; 3]);
+            if s.delay > 0 {
+                s.delay -= 1;
+            }
+            s.prev_rot = s.rot;
+            s.rot = (s.rot + (1000.0f32 / (s.delay as f32 + 200.0)) as f64) % 360.0;
         }
         if let Some(c) = self.chat_screen.as_mut() {
             c.field.cursor_counter += 1;
@@ -6508,6 +6570,44 @@ impl Game {
         // RenderGlobal.renderEntities: isBoundingBoxInFrustum
         let planes = render::frustum_planes(&view_proj);
         let mut boss_seen: Option<(String, f32)> = None;
+        // TileEntityMobSpawnerRenderer: the mob a little under half size,
+        // turning and tipped back 30 degrees, in the cage
+        for s in &self.spawners {
+            let Some(v) = &s.view else { continue };
+            let rel = [
+                (s.pos[0] as f64 + 0.5 - eye[0]) as f32,
+                (s.pos[1] as f64 - eye[1]) as f32,
+                (s.pos[2] as f64 + 0.5 - eye[2]) as f32,
+            ];
+            // TileEntityRendererDispatcher: within 64 blocks
+            if rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2] >= 4096.0 {
+                continue;
+            }
+            let rot = s.prev_rot + (s.rot - s.prev_rot) * partial as f64;
+            let mut mat = render::translate(rel[0], rel[1], rel[2]);
+            mat = render::mul(&mat, &render::translate(0.0, 0.4, 0.0));
+            mat = render::mul(&mat, &render::rot_y(rot as f32 * 10.0));
+            mat = render::mul(&mat, &render::rot_x(-30.0));
+            mat = render::mul(&mat, &render::translate(0.0, -0.4, 0.0));
+            mat = render::mul(&mat, &entities::scale(0.4375, 0.4375, 0.4375));
+            let (sky, blk) = (
+                self.world.light(true, s.pos[0], s.pos[1], s.pos[2]),
+                self.world.light(false, s.pos[0], s.pos[1], s.pos[2]),
+            );
+            let light = [(blk << 4) as u8, (sky << 4) as u8, 0, 0];
+            crate::render::model::mob_in(
+                &mut dynamic,
+                &mut translucent,
+                &|n| self.atlas.mob_tex(n),
+                &|o, id, meta, mt, l| entities::block_model(o, &self.atlas, id, meta, mt, l),
+                &|o, st, mt, l| entities::render_item(o, &self.atlas, st, mt, l),
+                v,
+                rel,
+                &mat,
+                partial,
+                light,
+            );
+        }
         for m in &self.mobs {
             let t = partial as f64;
             let p = [
@@ -8474,4 +8574,13 @@ fn strip_codes(s: &str) -> String {
         }
     }
     out
+}
+
+/// A spawner as the client keeps it.
+struct ClientSpawner {
+    pos: [i32; 3],
+    view: Option<Box<crate::sim::MobView>>,
+    delay: i32,
+    rot: f64,
+    prev_rot: f64,
 }

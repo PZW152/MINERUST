@@ -45,7 +45,14 @@ pub enum Tile {
         cooldown: i32,
     },
     /// `TileEntityMobSpawner` (`MobSpawnerBaseLogic.mobID`)
-    Spawner { mob: String },
+    Spawner {
+        mob: String,
+        /// `spawnDelay`
+        delay: i32,
+        /// `minSpawnDelay`, `maxSpawnDelay`, `spawnCount`,
+        /// `maxNearbyEntities`, `activatingRangeFromPlayer`, `spawnRange`
+        cfg: [i32; 6],
+    },
     /// `TileEntitySign.signText`; `editable` until the placer's update.
     Sign { text: [String; 4], editable: bool },
     /// `TileEntitySkull`: `SkullType` and `Rot` (sixteenths, on the floor).
@@ -82,7 +89,19 @@ pub enum Tile {
     },
 }
 
+/// `MobSpawnerBaseLogic`'s defaults: 200 to 800 ticks, 4 at a time, at
+/// most 6 near, a player within 16, 4 blocks around.
+pub const SPAWNER_DEFAULTS: [i32; 6] = [200, 800, 4, 6, 16, 4];
+
 impl Tile {
+    pub fn spawner(mob: String) -> Tile {
+        Tile::Spawner {
+            mob,
+            delay: 20,
+            cfg: SPAWNER_DEFAULTS,
+        }
+    }
+
     pub fn command_block() -> Tile {
         Tile::CommandBlock {
             command: String::new(),
@@ -771,9 +790,7 @@ impl Play {
             GenTile::Spawner { pos, mob } => {
                 self.tiles.insert(
                     pos,
-                    Tile::Spawner {
-                        mob: mob.to_string(),
-                    },
+                    Tile::spawner(mob.to_string()),
                 );
             }
         }
@@ -3215,11 +3232,18 @@ impl Play {
                             ("BrewTime", Nbt::Short(*brew_time as i16)),
                         ],
                     ),
-                    Tile::Spawner { mob } => (
+                    // MobSpawnerBaseLogic.writeToNBT
+                    Tile::Spawner { mob, delay, cfg } => (
                         "MobSpawner",
                         vec![
                             ("EntityId", Nbt::String(mob.clone())),
-                            ("Delay", Nbt::Short(20)),
+                            ("Delay", Nbt::Short(*delay as i16)),
+                            ("MinSpawnDelay", Nbt::Short(cfg[0] as i16)),
+                            ("MaxSpawnDelay", Nbt::Short(cfg[1] as i16)),
+                            ("SpawnCount", Nbt::Short(cfg[2] as i16)),
+                            ("MaxNearbyEntities", Nbt::Short(cfg[3] as i16)),
+                            ("RequiredPlayerRange", Nbt::Short(cfg[4] as i16)),
+                            ("SpawnRange", Nbt::Short(cfg[5] as i16)),
                         ],
                     ),
                     // CommandBlockLogic.writeDataToNBT
@@ -3365,9 +3389,34 @@ impl Play {
                     ingredient: v[3].map_or(0, |s| s.id),
                 }
             }
-            "MobSpawner" => Tile::Spawner {
-                mob: t.string("EntityId").unwrap_or("Pig").to_string(),
-            },
+            // MobSpawnerBaseLogic.readFromNBT
+            "MobSpawner" => {
+                let mut cfg = crate::play::SPAWNER_DEFAULTS;
+                let short = |k: &str| t.int(k).map(|v| v as i16 as i32);
+                if let (Some(a), Some(b), Some(c)) =
+                    (short("MinSpawnDelay"), short("MaxSpawnDelay"), short("SpawnCount"))
+                {
+                    cfg[0] = a;
+                    cfg[1] = b;
+                    cfg[2] = c;
+                }
+                if let (Some(a), Some(b)) = (short("MaxNearbyEntities"), short("RequiredPlayerRange")) {
+                    cfg[3] = a;
+                    cfg[4] = b;
+                }
+                if let Some(a) = short("SpawnRange") {
+                    cfg[5] = a;
+                }
+                let mut mob = t.string("EntityId").unwrap_or("Pig").to_string();
+                if mob == "Minecart" {
+                    mob = "MinecartRideable".into();
+                }
+                Tile::Spawner {
+                    mob,
+                    delay: short("Delay").unwrap_or(0),
+                    cfg,
+                }
+            }
             // TileEntitySign.readFromNBT: at most 15 characters a line
             "Sign" => {
                 let mut text: [String; 4] = Default::default();
@@ -3642,7 +3691,7 @@ impl Play {
                 Tile::Jukebox { record } => {
                     format!("J,{},{},{},{}", p[0], p[1], p[2], enc(&[*record]))
                 }
-                Tile::Spawner { mob } => format!("S,{},{},{},{}", p[0], p[1], p[2], mob),
+                Tile::Spawner { mob, .. } => format!("S,{},{},{},{}", p[0], p[1], p[2], mob),
                 Tile::Sign { text, .. } => {
                     format!("G,{},{},{},{}", p[0], p[1], p[2], text.join("\u{1f}"))
                 }
@@ -3836,9 +3885,7 @@ impl Play {
                 let f: Vec<&str> = line.splitn(5, ',').collect();
                 self.tiles.insert(
                     pos(f[1], f[2], f[3])?,
-                    Tile::Spawner {
-                        mob: f.get(4)?.to_string(),
-                    },
+                    Tile::spawner(f.get(4)?.trim().to_string()),
                 );
             }
             _ => return None,

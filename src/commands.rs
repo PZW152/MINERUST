@@ -856,6 +856,16 @@ impl Sim {
                 if !(0..256).contains(&y) {
                     return Err(fail("commands.setblock.outOfWorld", vec![]));
                 }
+                // the data tag for a block with a tile entity
+                let tile_id = tile_entity_id(id as u8);
+                let mut tag = None;
+                if a.len() >= 7 && tile_id.is_some() {
+                    match crate::json_nbt::parse(&a[6..].join(" ")) {
+                        Ok(t @ Nbt::Compound(_)) => tag = Some(t),
+                        Ok(_) => return Err(fail("commands.setblock.tagError", vec!["Not a valid tag".into()])),
+                        Err(e) => return Err(fail("commands.setblock.tagError", vec![e.0])),
+                    }
+                }
                 let mode = a.get(5).copied().unwrap_or("replace");
                 let cur = self.world.block(x, y, z);
                 if mode == "keep" && cur != block::AIR {
@@ -868,6 +878,23 @@ impl Sim {
                     return Err(fail("commands.setblock.noChange", vec![]));
                 }
                 self.world.set_block(x, y, z, id as u8, meta, 3);
+                // the new tile entity, then readFromNBT with the tag (and
+                // x, y, z) for a spawner, command block or any other given one
+                if let Some(tid) = tile_id {
+                    if tag.is_some() || matches!(id as u8, block::MOB_SPAWNER | block::COMMAND_BLOCK) {
+                        let mut v = match tag {
+                            Some(Nbt::Compound(v)) => v,
+                            _ => Vec::new(),
+                        };
+                        v.retain(|(k, _)| !matches!(k.as_str(), "id" | "x" | "y" | "z"));
+                        v.push(("id".into(), Nbt::String(tid.into())));
+                        v.push(("x".into(), Nbt::Int(x)));
+                        v.push(("y".into(), Nbt::Int(y)));
+                        v.push(("z".into(), Nbt::Int(z)));
+                        self.play.tiles.remove(&[x, y, z]);
+                        self.play.tile_from_nbt(&Nbt::Compound(v));
+                    }
+                }
                 out.push(ChatMsg::tr("commands.setblock.success", vec![]));
             }
             "spawnpoint" => {
@@ -2055,6 +2082,27 @@ fn clock() -> String {
     }
 }
 
+/// `TileEntity.addMapping`'s name for the tile entity a block makes.
+fn tile_entity_id(id: u8) -> Option<&'static str> {
+    Some(match id {
+        52 => "MobSpawner",
+        137 => "Control",
+        63 | 68 => "Sign",
+        54 | 146 => "Chest",
+        23 => "Trap",
+        158 => "Dropper",
+        61 | 62 => "Furnace",
+        154 => "Hopper",
+        138 => "Beacon",
+        144 => "Skull",
+        140 => "FlowerPot",
+        84 => "RecordPlayer",
+        117 => "Cauldron",
+        149 | 150 => "Comparator",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2353,6 +2401,58 @@ mod tests {
         sim.play.mode = GameMode::Survival;
         sim.step(&[Command::SetCommandBlock(crate::sim::CmdTarget::Block(b), "/say no".into())], &mut Vec::new());
         assert!(matches!(sim.play.tiles.get(&b), Some(Tile::CommandBlock { command, .. }) if command.contains("objectives")));
+    }
+
+    /// /setblock with a data tag makes a spawner of that mob; its delay
+    /// runs down only while the player is within 16, then (as nothing can
+    /// stand in solid stone) it waits on.
+    #[test]
+    fn spawner_from_setblock_counts_down() {
+        use crate::play::Tile;
+        let cfg = SimConfig {
+            seed: 99,
+            view: 2,
+            save_dir: None,
+            start_time: 6000,
+            freeze_time: true,
+            mode: GameMode::Creative,
+        };
+        let (mut sim, _) = Sim::new(&cfg);
+        for _ in 0..20 {
+            sim.step(&[], &mut Vec::new());
+        }
+        let p = sim.play.player.0;
+        let b = [p[0].floor() as i32 + 2, p[1].floor() as i32 + 2, p[2].floor() as i32];
+        let c = format!("/setblock {} {} {} mob_spawner 0 replace {{EntityId:Skeleton,Delay:9,SpawnRange:2}}", b[0], b[1], b[2]);
+        assert_eq!(run(&mut sim, &c)[0].key, "commands.setblock.success");
+        let Some(Tile::Spawner { mob, delay, cfg }) = sim.play.tiles.get(&b).cloned() else {
+            panic!("no spawner tile")
+        };
+        assert_eq!((mob.as_str(), delay, cfg[5], cfg[2]), ("Skeleton", 8, 2, 4));
+        let mut ev = Vec::new();
+        for _ in 0..3 {
+            sim.step(&[], &mut ev);
+        }
+        assert!(matches!(sim.play.tiles.get(&b), Some(Tile::Spawner { delay: 5, .. })));
+        assert!(sim.spawners_sent.iter().any(|s| s.0 == b && s.1 == "Skeleton"));
+        // far away: no countdown
+        let far = [b[0] + 40, b[1], b[2]];
+        let c = format!("/setblock {} {} {} mob_spawner 0 replace {{Delay:9}}", far[0], far[1], far[2]);
+        run(&mut sim, &c);
+        for _ in 0..3 {
+            sim.step(&[], &mut Vec::new());
+        }
+        assert!(matches!(sim.play.tiles.get(&far), Some(Tile::Spawner { delay: 9, .. })), "{:?}", sim.play.tiles.get(&far));
+        // written and read back
+        let t = sim
+            .play
+            .tiles_nbt(b[0] >> 4, b[2] >> 4)
+            .into_iter()
+            .find(|t| t.string("id") == Some("MobSpawner") && t.int("x") == Some(b[0] as i64))
+            .unwrap();
+        let mut back = crate::play::Play::new(GameMode::Survival);
+        back.tile_from_nbt(&t);
+        assert_eq!(back.tiles.get(&b), sim.play.tiles.get(&b));
     }
 
     /// CommandScoreboard: objectives, scores, teams and the sidebar.
