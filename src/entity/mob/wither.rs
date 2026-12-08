@@ -17,7 +17,8 @@ pub struct WitherState {
     /// else a mob.
     pub targets: [u32; 3],
     next_head: [i32; 2],
-    idle: [i32; 2],
+    /// `idleHeadUpdates`
+    pub idle: [i32; 2],
     pub block_break: i32,
     /// `EntityAIArrowAttack.rangedAttackTime`
     ranged: i32,
@@ -101,7 +102,7 @@ fn target_at(t: u32, player: &PlayerInfo, others: &[Other]) -> Option<([f64; 3],
 }
 
 /// `IEntitySelector` of `EntityWither`: living, not undead.
-fn undead(k: Kind) -> bool {
+pub(crate) fn undead(k: Kind) -> bool {
     matches!(k, Kind::Zombie | Kind::PigZombie | Kind::Skeleton | Kind::Wither)
 }
 

@@ -22,6 +22,8 @@ pub enum Exploder {
     Cart {
         ignited: bool,
     },
+    /// A blue `EntityWitherSkull` (`isInvulnerable`).
+    BlueSkull,
 }
 
 /// `World.newExplosion` as asked for by an entity.
@@ -141,7 +143,15 @@ fn resistance(w: &ServerWorld, exploder: &Exploder, x: i32, y: i32, z: i32, id: 
             return 0.0;
         }
     }
-    crate::entity::mob::explosion_resistance(id)
+    let r = crate::entity::mob::explosion_resistance(id);
+    // EntityWitherSkull.getExplosionResistance: a blue skull takes at most
+    // 0.8 from all but bedrock, the end portal, its frame and command blocks
+    if matches!(exploder, Exploder::BlueSkull)
+        && !matches!(id, crate::block::BEDROCK | crate::block::END_PORTAL | crate::block::END_PORTAL_FRAME | 137)
+    {
+        return r.min(0.8);
+    }
+    r
 }
 
 /// `Entity.canExplodeBlock`

@@ -565,6 +565,9 @@ pub struct Mob {
     /// `EntityArrow`), set by the caller before `hurt`, and whether the
     /// killing one did.
     pub by_arrow: bool,
+    /// The next hurt comes from an undead mob (`getCreatureAttribute()
+    /// == UNDEAD` of `DamageSource.getEntity`), which a wither ignores.
+    pub src_undead: bool,
     /// the next `attackEntityFrom` is `DamageSource.magic` (or indirect magic)
     hurt_magic: bool,
     killed_by_arrow: bool,
@@ -1024,6 +1027,7 @@ impl Mob {
             vil_notes: Vec::new(),
             killer: None,
             by_arrow: false,
+            src_undead: false,
             hurt_magic: false,
             killed_by_arrow: false,
             variant: 0,
@@ -2672,6 +2676,7 @@ impl Mob {
     ) -> bool {
         let src = self.hurt_src.take();
         let arrow = std::mem::take(&mut self.by_arrow);
+        let undead_src = std::mem::take(&mut self.src_undead);
         let magic = std::mem::take(&mut self.hurt_magic);
         // EntityWolf.attackEntityFrom: another mob's damage is (d + 1) / 2
         if self.kind == Kind::Wolf && matches!(src, Some(ai::Target::Mob(_))) {
@@ -2686,13 +2691,23 @@ impl Mob {
             return false;
         }
         // EntityWither.attackEntityFrom: nothing while charging or from
-        // drowning; any hurt makes it break out
+        // drowning, no arrows once armoured, nothing from the undead; any
+        // other hurt makes it break out and its side heads look sooner
         if self.kind == Kind::Wither {
             if self.wither.invul > 0 || drown {
                 return false;
             }
+            if self.wither_armored() && arrow {
+                return false;
+            }
+            if undead_src {
+                return false;
+            }
             if self.wither.block_break <= 0 {
                 self.wither.block_break = 20;
+            }
+            for i in &mut self.wither.idle {
+                *i += 3;
             }
         }
         // the legs kick out, hurt or not
@@ -4033,7 +4048,11 @@ impl Mobs {
                         size: 1.0,
                         flaming: false,
                         smoking: crate::gamerules::bool("mobGriefing"),
-                        exploder: crate::world::explosion::Exploder::None,
+                        exploder: if f.wither == 2 {
+                            crate::world::explosion::Exploder::BlueSkull
+                        } else {
+                            crate::world::explosion::Exploder::None
+                        },
                         exclude: None,
                     });
                 }
@@ -4114,10 +4133,12 @@ impl Mobs {
                 .list
                 .iter()
                 .any(|m| m.id == st.from && m.kind == Kind::Wolf && m.tamed);
+            let undead = self.list.iter().any(|m| m.id == st.from && wither::undead(m.kind));
             let Some(t) = self.list.iter_mut().find(|m| m.id == st.target) else {
                 continue;
             };
             t.hurt_src = Some(ai::Target::Mob(st.from));
+            t.src_undead = undead;
             if t.hurt(st.amount, Some(st.at), true) {
                 if t.health <= 0.0 && t.kind == Kind::Villager {
                     infections.push((st.target, st.from));
@@ -6501,6 +6522,10 @@ fn tick_arrows(
                 Shooter::Mob(id) => mobs.iter().find(|m| m.id == id).map(|m| m.pos),
                 _ => None,
             };
+            let from_undead = match a.shooter {
+                Shooter::Mob(id) => mobs.iter().any(|m| m.id == id && wither::undead(m.kind)),
+                _ => false,
+            };
             match h.target {
                 Target::Player => {
                     let ok = player.accepts(h.damage as f32, matches!(a.shooter, Shooter::Mob(_)));
@@ -6535,6 +6560,7 @@ fn tick_arrows(
                             Shooter::None => None,
                         };
                         m.by_arrow = true;
+                        m.src_undead = from_undead;
                         let ok = m.hurt(h.damage as f32, src, true);
                         if ok {
                             match a.shooter {
@@ -7373,5 +7399,34 @@ mod silverfish_tests {
         let mut m = Mob::new(3, Kind::Silverfish, [0.0, 64.0, 0.0], 0.0, 3);
         m.damage(1.0, None);
         assert_eq!(m.ally_cooldown, 0, "a source without an entity");
+    }
+}
+
+#[cfg(test)]
+mod wither_hurt_tests {
+    use super::*;
+
+    /// `EntityWither.attackEntityFrom`: arrows bounce off once it is
+    /// armoured, undead attackers do nothing, other hurt counts.
+    #[test]
+    fn armoured_withers_ignore_arrows_and_the_undead() {
+        let mut m = Mob::new(1, Kind::Wither, [0.0, 64.0, 0.0], 0.0, 1);
+        m.health = 100.0;
+        assert!(m.wither_armored());
+        m.by_arrow = true;
+        assert!(!m.hurt(5.0, None, true), "an arrow on the armour");
+        assert_eq!(m.health, 100.0);
+        m.src_undead = true;
+        m.hurt_src = Some(ai::Target::Mob(7));
+        assert!(!m.hurt(5.0, None, true), "a skeleton's hit");
+        assert_eq!(m.wither.block_break, 0);
+        assert!(m.hurt(5.0, None, true), "a player's hit");
+        assert_eq!(m.health, 95.0);
+        assert_eq!(m.wither.block_break, 20);
+        assert_eq!(m.wither.idle, [3, 3]);
+        // above half health arrows hurt
+        let mut m = Mob::new(2, Kind::Wither, [0.0, 64.0, 0.0], 0.0, 2);
+        m.by_arrow = true;
+        assert!(m.hurt(5.0, None, true));
     }
 }
