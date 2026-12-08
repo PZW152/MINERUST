@@ -289,7 +289,8 @@ pub enum Event {
     /// `S19PacketEntityStatus` 9: the item use finished.
     UseFinished(crate::item::Stack),
     /// The player died: `CombatTracker.getDeathMessage` (key, arguments).
-    Died(crate::entity::server_player::Message),
+    /// The death message and `EntityPlayer.getScore`.
+    Died(crate::entity::server_player::Message, i32),
     /// `S08PacketPlayerPosLook`: the server moved the player (feet).
     Teleport([f64; 3]),
     /// `playAuxSFX(2002)`: splash potions broke (position, damage value).
@@ -478,6 +479,13 @@ pub struct ArrowView {
     pub prev: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
+}
+
+/// `WorldInfo.isHardcoreModeEnabled` of the loaded world.
+pub static HARDCORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn hardcore() -> bool {
+    HARDCORE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Set by the create-world screen for the next new world.
@@ -807,6 +815,10 @@ impl Sim {
         crate::world::gen::chunk_provider::set_generator(
             data.and_then(|d| d.string("generatorName")).unwrap_or("default"),
             data.and_then(|d| d.string("generatorOptions")).unwrap_or(""),
+        );
+        HARDCORE.store(
+            data.and_then(|d| d.int("hardcore")).unwrap_or(0) != 0,
+            std::sync::atomic::Ordering::Relaxed,
         );
         let provider = Arc::new(crate::world::gen::chunk_provider::overworld(seed));
         let mut world = ServerWorld::new(provider);
@@ -1265,6 +1277,8 @@ impl Sim {
             }
             Command::Difficulty(d) => {
                 use crate::entity::living::Difficulty as D;
+                // MinecraftServer.setDifficultyForAllWorlds: hardcore is Hard
+                let d = if hardcore() { 3 } else { d };
                 self.difficulty = match d {
                     0 => D::Peaceful,
                     1 => D::Easy,
@@ -6028,7 +6042,7 @@ impl Sim {
                 }
             };
             let msg = self.splayer.death_message(&names);
-            events.push(Event::Died(msg));
+            events.push(Event::Died(msg, self.splayer.score));
         }
         let v = self.splayer.view();
         if self.splayer.last_sent.as_ref() != Some(&v) {

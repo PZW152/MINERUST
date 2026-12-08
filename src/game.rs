@@ -257,6 +257,9 @@ pub enum Request {
     Quit,
     /// `menu.returnToMenu`: save, leave the world, the title screen.
     QuitToTitle,
+    /// `MinecraftServer.deleteWorldAndStopServer` (a hardcore death), then
+    /// the title screen.
+    DeleteWorld,
 }
 
 /// `PlayerControllerMP` digging state.
@@ -514,6 +517,9 @@ pub struct Game {
     equipped_slot: usize,
     auto_ticks: i32,
     death_sent: bool,
+    /// `EntityPlayer.getScore` at death and the quit `GuiYesNo`'s ticks.
+    death_score: i32,
+    death_confirm: Option<i32>,
     jitter: JavaRandom,
     prev_feet: [f64; 3],
     /// F3 overlay.
@@ -865,6 +871,8 @@ impl Game {
             equipped_slot: 0,
             auto_ticks: 0,
             death_sent: false,
+            death_score: 0,
+            death_confirm: None,
             jitter: JavaRandom::new(312871),
             prev_feet: [0.0; 3],
             show_debug: std::env::var_os("MINERUST_F3").is_some(),
@@ -2048,11 +2056,16 @@ impl Game {
                     let p = (r.next_float() - r.next_float()) * 0.2 + 1.0;
                     self.sound("game.player.hurt", None, 1.0, p);
                 }
-                Event::Died(msg) => {
+                Event::Died(msg, score) => {
+                    self.death_score = score;
+                    self.death_confirm = None;
                     self.stats.health = 0.0;
                     self.stats.dead = true;
                     self.stats.death_time = 0;
                     self.stats.death_text = self.lang.format(&msg.key, &msg.args);
+                    // EntityPlayerMP.onDeath: sendChatMsg(getDeathMessage())
+                    let t = self.stats.death_text.clone();
+                    self.print_chat(&t);
                     self.death_sent = true;
                     self.screen = Screen::Dead;
                     self.input = Input::default();
@@ -2593,6 +2606,9 @@ impl Game {
 
     fn tick(&mut self) {
         self.tick_tables();
+        if let Some(t) = &mut self.death_confirm {
+            *t += 1;
+        }
         if let Open::Enchant(_) = self.view.open {
             // GuiEnchantment.updateScreen
             let item = self.view.tile_slots.first().copied().flatten();
@@ -5383,13 +5399,24 @@ impl Game {
         Request::Grab
     }
 
+    fn death_info(&self) -> screens::Death {
+        screens::Death {
+            hardcore: crate::sim::hardcore(),
+            score: self.death_score,
+            confirm: self.death_confirm,
+        }
+    }
+
     fn menu_hit(&mut self) -> Option<MenuAction> {
         let (w, h) = self.gui_size();
         let mut ui = crate::gui::Ui::new(&self.atlas, w, h);
         let m = self.gui_mouse();
         match self.screen {
             Screen::Paused => screens::pause_menu(&mut ui, m),
-            Screen::Dead => screens::death_screen(&mut ui, &self.stats, m),
+            Screen::Dead => {
+                let d = self.death_info();
+                screens::death_screen(&mut ui, &self.stats, &self.lang, &d, m)
+            }
             _ => None,
         }
     }
@@ -5629,7 +5656,15 @@ impl Game {
                     Request::Grab
                 }
                 Some(MenuAction::SaveAndQuit) => Request::QuitToTitle,
+                Some(MenuAction::QuitConfirm) => {
+                    self.death_confirm = Some(0);
+                    Request::None
+                }
+                // NetHandlerPlayServer.processClientStatus: a hardcore
+                // world's owner respawning deletes it
+                Some(MenuAction::Respawn) if crate::sim::hardcore() => Request::DeleteWorld,
                 Some(MenuAction::Respawn) => {
+                    self.death_confirm = None;
                     let _ = self.sim.commands.send(Command::Respawn);
                     Request::Grab
                 }
@@ -7441,7 +7476,8 @@ impl Game {
                 self.draw_menu(&mut ui, partial);
             }
             Screen::Dead => {
-                screens::death_screen(&mut ui, &self.stats, m);
+                let d = self.death_info();
+                screens::death_screen(&mut ui, &self.stats, &self.lang, &d, m);
             }
             Screen::Chat => {
                 if let Some(c) = self.chat_screen.as_mut() {
@@ -7692,7 +7728,7 @@ impl Game {
             languages: &shell.languages,
             saves: &shell.saves,
             in_world: true,
-            hardcore: false,
+            hardcore: crate::sim::hardcore(),
             clipboard: &mut shell.clipboard,
             sounds,
             ctrl: shell.ctrl,

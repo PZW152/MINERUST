@@ -156,6 +156,8 @@ pub enum MenuAction {
     BackToGame,
     SaveAndQuit,
     Respawn,
+    /// GuiGameOver's second button: the quit `GuiYesNo`
+    QuitConfirm,
 }
 
 /// `GuiIngameMenu`
@@ -227,61 +229,81 @@ pub fn pause_menu(ui: &mut Ui, mouse: (f32, f32)) -> Option<MenuAction> {
     hit
 }
 
-/// `GuiGameOver`
-pub fn death_screen(ui: &mut Ui, stats: &Stats, mouse: (f32, f32)) -> Option<MenuAction> {
+/// What `GuiGameOver` shows besides the stats: hardcore, the score and
+/// its quit `GuiYesNo` (ticks since it opened).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Death {
+    pub hardcore: bool,
+    pub score: i32,
+    pub confirm: Option<i32>,
+}
+
+/// `GuiGameOver`, or its `GuiYesNo("deathScreen.quit.confirm")`
+pub fn death_screen(
+    ui: &mut Ui,
+    stats: &Stats,
+    lang: &crate::lang::Lang,
+    d: &Death,
+    mouse: (f32, f32),
+) -> Option<MenuAction> {
     let (w, h) = (ui.w, ui.h);
+    if let Some(t) = d.confirm {
+        // GuiYesNo with setButtonDelay(20)
+        crate::menu::widgets::default_background(ui, true);
+        let q = lang.get("deathScreen.quit.confirm");
+        ui.text(q, (w / 2.0).floor() - ui.text_width(q) / 2.0, 70.0, 0xFFFFFF, true);
+        let enabled = t >= 20;
+        let (bx, by) = ((w / 2.0).floor() - 155.0, (h / 6.0).floor() + 96.0);
+        let mut hit = None;
+        if button(ui, bx, by, 150.0, lang.get("deathScreen.titleScreen"), enabled, mouse) {
+            hit = Some(MenuAction::SaveAndQuit);
+        }
+        if button(ui, bx + 160.0, by, 150.0, lang.get("deathScreen.respawn"), enabled, mouse) {
+            hit = Some(MenuAction::Respawn);
+        }
+        return hit;
+    }
     gradient(ui, 0.0, 0.0, w, h, 0x60500000, 0xA0803030);
-    let title = "Game over!";
+    let title = lang.get(if d.hardcore {
+        "deathScreen.title.hardcore"
+    } else {
+        "deathScreen.title"
+    });
     ui.text_scaled(
         title,
-        w / 2.0 / 2.0 - ui.text_width(title) / 2.0,
+        (w / 2.0 / 2.0).floor() - ui.text_width(title) / 2.0,
         30.0,
         2.0,
         0xFFFFFF,
     );
-    let msg: &str = if stats.death_text.is_empty() {
-        stats.death_message()
-    } else {
-        &stats.death_text
-    };
+    if d.hardcore {
+        let info = lang.get("deathScreen.hardcoreInfo");
+        ui.text(info, (w / 2.0).floor() - ui.text_width(info) / 2.0, 144.0, 0xFFFFFF, true);
+    }
+    // (the death message goes to the chat, EntityPlayerMP.onDeath)
+    let score = format!("{}: \u{a7}e{}", lang.get("deathScreen.score"), d.score);
     ui.text(
-        msg,
-        w / 2.0 - ui.text_width(msg) / 2.0,
-        85.0,
-        0xFFFFFF,
-        true,
-    );
-    let score = "Score: 0";
-    ui.text(
-        score,
-        w / 2.0 - ui.text_width(score) / 2.0,
+        &score,
+        (w / 2.0).floor() - ui.text_width(&score) / 2.0,
         100.0,
         0xFFFFFF,
         true,
     );
     let enabled = stats.death_time >= 20;
     let mut hit = None;
-    if button(
-        ui,
-        w / 2.0 - 100.0,
-        h / 4.0 + 72.0,
-        200.0,
-        "Respawn",
-        enabled,
-        mouse,
-    ) {
+    let bx = (w / 2.0).floor() - 100.0;
+    if !d.hardcore
+        && button(ui, bx, (h / 4.0).floor() + 72.0, 200.0, lang.get("deathScreen.respawn"), enabled, mouse)
+    {
         hit = Some(MenuAction::Respawn);
     }
-    if button(
-        ui,
-        w / 2.0 - 100.0,
-        h / 4.0 + 96.0,
-        200.0,
-        "Title screen",
-        enabled,
-        mouse,
-    ) {
-        hit = Some(MenuAction::SaveAndQuit);
+    let quit = lang.get(if d.hardcore {
+        "deathScreen.deleteWorld"
+    } else {
+        "deathScreen.titleScreen"
+    });
+    if button(ui, bx, (h / 4.0).floor() + 96.0, 200.0, quit, enabled, mouse) {
+        hit = Some(MenuAction::QuitConfirm);
     }
     hit
 }
@@ -409,7 +431,8 @@ fn render_icons(
         if i == regen {
             y -= 2;
         }
-        let hc = 0;
+        // WorldInfo.isHardcoreModeEnabled: the hardcore row of hearts
+        let hc = if crate::sim::hardcore() { 5 } else { 0 };
         icon(ui, x, y, 16 + f * 9, 9 * hc);
         if flash {
             if i * 2 + 1 < prev_health {

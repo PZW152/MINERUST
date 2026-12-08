@@ -899,12 +899,19 @@ impl App {
                 self.game = None;
                 el.exit();
             }
-            Request::QuitToTitle => {
+            Request::QuitToTitle | Request::DeleteWorld => {
                 // Minecraft.loadWorld(null): save, then GuiMainMenu
                 let Some(mut g) = self.game.take() else {
                     return;
                 };
                 g.shutdown();
+                if req == Request::DeleteWorld {
+                    // SaveFormatOld.deleteWorldDirectory
+                    if let Some(d) = &self.opts.cfg.save_dir {
+                        let _ = std::fs::remove_dir_all(d);
+                    }
+                    crate::sim::HARDCORE.store(false, std::sync::atomic::Ordering::Relaxed);
+                }
                 let (renderer, shell, lang, audio) = g.into_parts();
                 let atlas = self.atlas.clone().unwrap();
                 if let Some(shell) = shell {

@@ -58,7 +58,7 @@ AI：
 世界：
 - [ ] 世界亂數借出期間的間接使用會讓亂數順序與原版分岔（見 HANDOFF 第 7 節）
 - [ ] 傳送門建造時的中繼值與原版一致（目前把軸向存在中繼值裡）
-- [ ] 超平坦的「自訂」畫面（`GuiCreateFlatWorld`、`GuiFlatPresets`），以及超平坦要塞的 `distance`/`count`/`spread` 與村莊以外結構的參數；極限模式
+- [ ] 超平坦的「自訂」畫面（`GuiCreateFlatWorld`、`GuiFlatPresets`），以及超平坦要塞的 `distance`/`count`/`spread` 與村莊以外結構的參數
 - [ ] 存檔只寫有變動或有實體的區塊（`Chunk.needsSaving`），目前讀進來過的區塊每次都重寫
 - [ ] Anvil 區域檔寫入新區塊資料後才更新索引。索引仍原地寫入，需補上索引寫到一半遇到斷電或磁碟錯誤的復原機制。
 - [ ] 已知的光照差異：3 個叢林區巨樹樹冠附近的天空光、1 座沙漠神殿塔內的天空光（原因未查出，只在 `--vanilla-parity` 看得到）
