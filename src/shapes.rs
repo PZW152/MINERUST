@@ -612,6 +612,8 @@ pub fn collision(get: Get, id: u8, meta: u8, x: i32, y: i32, z: i32, out: &mut V
                 out.extend(static_boxes(id, meta))
             }
             block::FLOWER_POT => out.push([0.3125, 0.0, 0.3125, 0.6875, 0.375, 0.6875]),
+            // BlockSkull.getCollisionBoundingBoxFromPool: its bounds
+            block::SKULL => out.push(skull(meta)),
             // BlockBrewingStand.addCollisionBoxesToList: the rod, then the base
             block::BREWING_STAND => {
                 out.push([0.4375, 0.0, 0.4375, 0.5625, 0.875, 0.5625]);
@@ -644,6 +646,17 @@ pub fn collision(get: Get, id: u8, meta: u8, x: i32, y: i32, z: i32, out: &mut V
     }
 }
 
+/// `BlockSkull.setBlockBoundsBasedOnState`: on the floor or on a wall
+pub fn skull(meta: u8) -> Bx {
+    match meta & 7 {
+        2 => [0.25, 0.25, 0.5, 0.75, 0.75, 1.0],
+        3 => [0.25, 0.25, 0.0, 0.75, 0.75, 0.5],
+        4 => [0.5, 0.25, 0.25, 1.0, 0.75, 0.75],
+        5 => [0.0, 0.25, 0.25, 0.5, 0.75, 0.75],
+        _ => [0.25, 0.0, 0.25, 0.75, 0.5, 0.75],
+    }
+}
+
 fn union(v: &[Bx]) -> Bx {
     let mut u = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
     for b in v {
@@ -664,15 +677,8 @@ pub fn selection(get: Get, id: u8, meta: u8, x: i32, y: i32, z: i32) -> Bx {
     if id == block::BREWING_STAND {
         return [0.0, 0.0, 0.0, 1.0, 0.125, 1.0];
     }
-    // BlockSkull.setBlockBoundsBasedOnState
     if id == block::SKULL {
-        return match meta & 7 {
-            2 => [0.25, 0.25, 0.5, 0.75, 0.75, 1.0],
-            3 => [0.25, 0.25, 0.0, 0.75, 0.75, 0.5],
-            4 => [0.5, 0.25, 0.25, 1.0, 0.75, 0.75],
-            5 => [0.0, 0.25, 0.25, 0.5, 0.75, 0.75],
-            _ => [0.25, 0.0, 0.25, 0.75, 0.5, 0.75],
-        };
+        return skull(meta);
     }
     if let Some(b) = selection_by_id(get, id, meta, x, y, z) {
         return b;
