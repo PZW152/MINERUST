@@ -98,6 +98,10 @@ pub struct State {
     target: (f64, f64),
     scrolling: i32,
     last: (i32, i32),
+    /// `zoom`: 1 to 2 in quarters, the map drawn at `1 / zoom`.
+    zoom: f32,
+    /// `Mouse.getDWheel` since the last frame.
+    dwheel: i32,
 }
 
 impl State {
@@ -111,7 +115,24 @@ impl State {
             target: (x, y),
             scrolling: 0,
             last: (0, 0),
+            zoom: 1.0,
+            dwheel: 0,
         }
+    }
+
+    /// Zoomed out to `z` as the wheel would, the middle kept.
+    pub fn set_zoom(&mut self, z: f32) {
+        let old = self.zoom;
+        self.zoom = z.clamp(1.0, 2.0);
+        self.p.0 -= ((self.zoom * W as f32 - old * W as f32) * 0.5) as f64;
+        self.p.1 -= ((self.zoom * H as f32 - old * H as f32) * 0.5) as f64;
+        self.target = self.p;
+        self.o = self.p;
+    }
+
+    /// A wheel notch (`up`: away from the user, `getDWheel` > 0).
+    pub fn wheel(&mut self, up: bool) {
+        self.dwheel += if up { 1 } else { -1 };
     }
 
     /// `updateScreen`: easing towards the target.
@@ -141,8 +162,8 @@ impl State {
                 if self.scrolling == 0 {
                     self.scrolling = 1;
                 } else {
-                    self.p.0 -= (mx - self.last.0) as f64;
-                    self.p.1 -= (my - self.last.1) as f64;
+                    self.p.0 -= ((mx - self.last.0) as f32 * self.zoom) as f64;
+                    self.p.1 -= ((my - self.last.1) as f32 * self.zoom) as f64;
                     self.target = self.p;
                     self.o = self.p;
                 }
@@ -151,6 +172,23 @@ impl State {
         } else {
             self.scrolling = 0;
         }
+        // the wheel: out by a quarter per notch towards you, in away
+        let dw = std::mem::take(&mut self.dwheel);
+        let old = self.zoom;
+        if dw < 0 {
+            self.zoom += 0.25;
+        } else if dw > 0 {
+            self.zoom -= 0.25;
+        }
+        self.zoom = self.zoom.clamp(1.0, 2.0);
+        if self.zoom != old {
+            // keeps the middle of the window where it was
+            self.p.0 -= ((self.zoom * W as f32 - old * W as f32) * 0.5) as f64;
+            self.p.1 -= ((self.zoom * H as f32 - old * H as f32) * 0.5) as f64;
+            self.target = self.p;
+            self.o = self.p;
+        }
+        let zoom = self.zoom;
         let (x_min, y_min, x_max, y_max) = bounds();
         self.target.0 = self.target.0.clamp(x_min as f64, (x_max - 1) as f64);
         self.target.1 = self.target.1.clamp(y_min as f64, (y_max - 1) as f64);
@@ -163,13 +201,15 @@ impl State {
         let (c0, r0) = ((sx + 288) >> 4, (sy + 288) >> 4);
         let (fx, fy) = ((sx + 288) % 16, (sy + 288) % 16);
         let seed_base = java_hash(&crate::stats::offline_uuid(crate::sim::PLAYER_NAME)) as i64;
+        // the loops step 16 / zoom but start from the unscaled offset
+        let step = 16.0 / zoom;
         let mut row = 0;
-        while row * 16 - fy < 155 {
+        while row as f32 * step - (fy as f32) < 155.0 {
             let shade = 0.6 - (r0 + row) as f32 / 25.0 * 0.3;
             let grey = (shade.clamp(0.0, 1.0) * 255.0) as u32;
             let tint = grey << 16 | grey << 8 | grey;
             let mut col = 0;
-            while col * 16 - fx < 224 {
+            while col as f32 * step - (fx as f32) < 224.0 {
                 let mut r = crate::java::JavaRandom::new(
                     seed_base + (c0 + col) as i64 + ((r0 + row) * 16) as i64,
                 );
@@ -230,9 +270,10 @@ impl State {
         }
         // the icons
         let mut over = None;
+        let zm = ((mx - ox) as f32 * zoom, (my - oy) as f32 * zoom);
         for &(id, c, r, special) in MAP {
             let (x, y) = (c * 24 - sx, r * 24 - sy);
-            if !(x >= -24 && y >= -24 && x <= 224 && y <= 155) {
+            if !(x >= -24 && y >= -24 && x as f32 <= 224.0 * zoom && y as f32 <= 155.0 * zoom) {
                 continue;
             }
             let n = requirements(id, &has);
@@ -260,12 +301,19 @@ impl State {
                 // renderWithColor = false: the item a dark silhouette
                 ui.rect(px + 3.0, py + 3.0, 16.0, 16.0, 0x000000, 0.9);
             }
-            if mx >= x + ox && mx <= x + ox + 22 && my >= y + oy && my <= y + oy + 22 {
+            if zm.0 >= x as f32 && zm.0 <= (x + 22) as f32 && zm.1 >= y as f32 && zm.1 <= (y + 22) as f32 {
                 over = Some(id);
             }
         }
         // the depth trick of drawAchievementScreen: nothing shows outside
         // the window
+        // glTranslatef(ox, oy) glScalef(1 / zoom)
+        if zoom != 1.0 {
+            for v in &mut ui.v[clip_from..] {
+                v.pos[0] = ox as f32 + (v.pos[0] - ox as f32) / zoom;
+                v.pos[1] = oy as f32 + (v.pos[1] - oy as f32) / zoom;
+            }
+        }
         clip(ui, clip_from, [ox as f32, oy as f32, (ox + 224) as f32, (oy + 155) as f32]);
         // the frame over everything, the title
         ui.sheet(left as f32, top as f32, BG.0, BG.1, W as f32, H as f32);

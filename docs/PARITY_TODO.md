@@ -86,7 +86,7 @@ AI：
 介面：
 - [ ] 書的剩餘部分：`generation` 標籤、在講台以外由指令給的書的格式碼檢查
 - [ ] 統計與成就：已有統計檔（`stats/<uuid>.json`，`src/stats.rs`）、成就樹、成就提示框（`GuiAchievement`）與
-      「Taking Inventory」。待做：一般統計尚缺 leaveGame、騎乘距離、殺玩家、用弓箭等間接方式的擊殺、創造模式與非放置類的使用次數、統計頁的欄位排序與圖示說明；成就畫面的滾輪縮放（`GuiAchievements` 已完成，縮放固定為 1）；`/achievement give` 只接受成就，不接受一般統計（`StatList.getOneShotStat`）
+      「Taking Inventory」。待做：一般統計尚缺 leaveGame、騎乘距離、殺玩家、用弓箭等間接方式的擊殺、創造模式與非放置類的使用次數、統計頁的欄位排序與圖示說明；`/achievement give` 只接受成就，不接受一般統計（`StatList.getOneShotStat`）
 - [ ] 資源包、使用統計（Snooper）、直播畫面
 - [ ] 告示牌的 `§k` 亂碼用自己的亂數，不是 `FontRenderer.fontRandom`；輸入法的候選窗位置（`set_ime_cursor_area`，原版由系統決定，需確認）
 - [ ] 指令：scoreboard、debug、publish；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）

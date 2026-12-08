@@ -261,6 +261,14 @@ impl Menu {
             "controls" => Screen::Controls(Controls::new()),
             "language" => Screen::Language(LanguageScreen::new()),
             "chat" => Screen::ChatOptions(b(), 0.0),
+            // the zoomed one: as far out as the wheel goes
+            "achievements" | "achievements-zoom" => {
+                let mut st = Box::new(crate::gui_achievements::State::new());
+                if name == "achievements-zoom" {
+                    st.set_zoom(2.0);
+                }
+                Screen::Achievements(b(), st)
+            }
             "flat" => Screen::FlatWorld(Box::new(FlatWorld::new(""))),
             "presets" => Screen::FlatPresets(Box::new(FlatPresets::new(
                 crate::world::gen::chunk_provider::FlatInfo::default_info().to_preset(),
@@ -737,6 +745,7 @@ impl Menu {
             Some(Screen::Controls(s)) => s.list.wheel(m, up),
             Some(Screen::FlatWorld(s)) => s.list.wheel(m, up),
             Some(Screen::FlatPresets(s)) => s.list.wheel(m, up),
+            Some(Screen::Achievements(_, a)) => a.wheel(up),
             _ => {}
         }
     }
