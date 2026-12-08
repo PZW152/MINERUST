@@ -1403,7 +1403,12 @@ impl ApplicationHandler for App {
                     bind("key.sneak"),
                     bind("key.sprint"),
                 );
+                let pl = bind("key.playerlist");
                 let Some(g) = &mut self.game else { return };
+                // keyBindPlayerList.getIsKeyPressed: held, screen or not
+                if lw == pl {
+                    g.player_list_held = pressed;
+                }
                 if !g.wants_grab() {
                     return;
                 }

@@ -274,6 +274,20 @@ impl Scoreboard {
         }
     }
 
+    /// The player list's row for `player` while the "list" slot has an
+    /// objective: the team-formatted name and the score (0 when unset,
+    /// as `getValueFromObjective` makes it).
+    pub fn list_row(&self, player: &str) -> Option<(String, i32)> {
+        let o = self.objective(self.slots[0].as_deref()?)?;
+        let score = self
+            .scores
+            .iter()
+            .find(|e| e.0 == player)
+            .and_then(|e| e.1.iter().find(|s| s.0 == o.name))
+            .map_or(0, |s| s.1);
+        Some((self.formatted(player), score))
+    }
+
     /// `GuiIngame.renderScoreboard`'s data: none past 15 rows.
     pub fn sidebar(&self) -> Option<Sidebar> {
         let o = self.objective(self.slots[1].as_deref()?)?;

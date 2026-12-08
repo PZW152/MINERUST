@@ -89,7 +89,7 @@ AI：
       「Taking Inventory」。待做：一般統計尚缺 leaveGame、騎乘距離、殺玩家、用弓箭等間接方式的擊殺、創造模式與非放置類的使用次數、統計頁的欄位排序與圖示說明；`/achievement give` 只接受成就，不接受一般統計（`StatList.getOneShotStat`）
 - [ ] 資源包、使用統計（Snooper）、直播畫面
 - [ ] 告示牌的 `§k` 亂碼用自己的亂數，不是 `FontRenderer.fontRandom`；輸入法的候選窗位置（`set_ime_cursor_area`，原版由系統決定，需確認）
-- [ ] 計分板：「list」欄（Tab 玩家列表）與「belowName」欄只記下不畫；隊伍的顏色前綴還沒套到聊天名字；stat.craftItem 等條件用物品表近似原版「可合成／可破壞」的判斷；playerKillCount 與 teamkill 條件沒有其他玩家所以不會增加
+- [ ] 計分板：「belowName」欄只記下不畫（單人看不到自己的名牌，多人才需要）；stat.craftItem 等條件用物品表近似原版「可合成／可破壞」的判斷；playerKillCount 與 teamkill 條件沒有其他玩家所以不會增加
 - [ ] 指令：debug、publish；Tab 補完的指令名依名稱排序（原版是 `HashMap` 的順序），客戶端在同一 tick 算出清單（原版等伺服器回 `S3APacketTabComplete`）
 
 系統：

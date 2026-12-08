@@ -432,6 +432,10 @@ pub struct Game {
     fish_hook: Option<([f64; 3], [f64; 3])>,
     /// The scoreboard's sidebar objective (display slot 1).
     sidebar: Option<crate::scoreboard::Sidebar>,
+    /// The player list's row while the "list" slot has an objective, and
+    /// whether the player-list key is held (`keyBindPlayerList`).
+    player_list: Option<(String, i32)>,
+    pub player_list_held: bool,
     /// `EntityBoat`s in the client's world.
     boats: Vec<vehicles::ClientVehicle>,
     /// The player's `ridingEntity`.
@@ -818,6 +822,8 @@ impl Game {
             throwables: Vec::new(),
             fish_hook: None,
             sidebar: None,
+            player_list: None,
+            player_list_held: std::env::var_os("MINERUST_PLAYERLIST").is_some(),
             boats: Vec::new(),
             riding: None,
             record: None,
@@ -1743,6 +1749,7 @@ impl Game {
                 Event::Throwables(v) => self.throwables = v,
                 Event::FishHook(v) => self.fish_hook = v,
                 Event::Sidebar(v) => self.sidebar = v,
+                Event::PlayerList(v) => self.player_list = v,
                 // RenderGlobal.playAuxSFX(1005) -> playRecord
                 Event::Record(p, id) => {
                     const NAMES: [&str; 12] = [
@@ -7403,6 +7410,13 @@ impl Game {
             self.chat
                 .draw(&mut ui, &st, self.ticks as i32, self.screen == Screen::Chat);
         }
+        // GuiIngame: the player list while its key is held; in a single
+        // player world only with an objective in the "list" slot
+        if self.player_list_held {
+            if let Some(row) = &self.player_list {
+                draw_player_list(&mut ui, row);
+            }
+        }
         if hud_hidden {
             ui.v.clear();
             ui.glint.clear();
@@ -8325,6 +8339,38 @@ fn draw_sidebar(ui: &mut crate::gui::Ui, sb: &crate::scoreboard::Sidebar) {
             ui.rect((x - 2) as f32, (y - 1) as f32, (right - x + 2) as f32, 1.0, 0x000000, 0x50 as f32 / 255.0);
             let tw = ui.text_width(&sb.title) as i32;
             ui.text(&sb.title, (x + widest / 2 - tw / 2) as f32, (y - 9) as f32, 0xFFFFFF, false);
+        }
+    }
+}
+
+/// `GuiIngame.renderGameOverlay`'s player list for the integrated
+/// server: 8 slots (`IntegratedPlayerList`'s maximum) in one 150 wide
+/// column, the player in the first with the "list" score in yellow and
+/// the full ping bars.
+fn draw_player_list(ui: &mut crate::gui::Ui, row: &(String, i32)) {
+    let (slots, cols) = (8, 1);
+    let width = (300 / cols).min(150);
+    let x0 = (ui.w as i32 - cols * width) / 2;
+    let y0 = 10;
+    // drawRect(..., Integer.MIN_VALUE)
+    ui.rect((x0 - 1) as f32, (y0 - 1) as f32, (cols * width + 1) as f32, (9 * slots + 1) as f32, 0x000000, 0.5);
+    for i in 0..slots {
+        let x = x0 + i % cols * width;
+        let y = y0 + i / cols * 9;
+        // drawRect(..., 0x20FFFFFF)
+        ui.rect(x as f32, y as f32, (width - 1) as f32, 8.0, 0xFFFFFF, 0x20 as f32 / 255.0);
+        if i == 0 {
+            let (name, score) = row;
+            ui.text(name, x as f32, y as f32, 0xFFFFFF, true);
+            let left = x + ui.text_width(name) as i32 + 5;
+            let right = x + width - 12 - 5;
+            if right - left > 5 {
+                let s = format!("\u{a7}e{score}");
+                let sw = ui.text_width(&s) as i32;
+                ui.text(&s, (right - sw) as f32, y as f32, 0xFFFFFF, true);
+            }
+            // the ping icon: responseTime under 150, five bars
+            ui.icon((x + width - 12) as f32, y as f32, 0.0, 176.0, 10.0, 8.0);
         }
     }
 }

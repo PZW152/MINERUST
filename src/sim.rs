@@ -304,6 +304,8 @@ pub enum Event {
     FishHook(Option<([f64; 3], [f64; 3])>),
     /// `GuiIngame.renderScoreboard`'s objective, when it changed.
     Sidebar(Option<crate::scoreboard::Sidebar>),
+    /// The player list's row (name and "list" score), when it changed.
+    PlayerList(Option<(String, i32)>),
     /// `EntityTrackerEntry` packets about vehicles: id and packet.
     Vehicles(Vec<(u32, crate::entity::tracker::Packet)>),
     /// `S1CPacketEntityMetadata` of vehicles.
@@ -680,6 +682,7 @@ pub struct Sim {
     /// last sent to the client.
     combined_health: f32,
     sidebar_sent: Option<Option<crate::scoreboard::Sidebar>>,
+    list_sent: Option<Option<(String, i32)>>,
     /// `ServerConfigurationManager.initializeConnectionToPlayer` sends the
     /// unlocked achievements on the first tick.
     send_achievements: bool,
@@ -932,6 +935,7 @@ impl Sim {
                 .unwrap_or_default(),
             combined_health: -1.0e8,
             sidebar_sent: None,
+            list_sent: None,
             send_achievements: true,
             stats_out: Vec::new(),
             stats_sent_all: false,
@@ -1965,6 +1969,12 @@ impl Sim {
     /// `TileEntityBeacon.updateEntity` every 80 ticks: the pyramid under
     /// it (`updateSegmentColors`), then the powers for the player in range
     /// (`addEffectsToPlayers`); the client gets the beams.
+    /// `EntityPlayer.func_145748_c_`: the player's name in chat, with
+    /// its team's prefix and suffix (`ScorePlayerTeam.formatPlayerName`).
+    pub fn display_name(&self) -> String {
+        self.scoreboard.formatted(commands::PLAYER_NAME)
+    }
+
     /// The scoreboard's share of the player's tick: stat criteria
     /// (`addStat`), health (`onUpdate`, when health plus absorption
     /// changes), and the sidebar for the client when it changed.
@@ -1981,6 +1991,11 @@ impl Sim {
         if self.sidebar_sent.as_ref() != Some(&side) {
             self.sidebar_sent = Some(side.clone());
             events.push(Event::Sidebar(side));
+        }
+        let row = self.scoreboard.list_row(commands::PLAYER_NAME);
+        if self.list_sent.as_ref() != Some(&row) {
+            self.list_sent = Some(row.clone());
+            events.push(Event::PlayerList(row));
         }
     }
 
@@ -6055,7 +6070,7 @@ impl Sim {
         for id in std::mem::take(&mut self.stats_file.announce) {
             self.chat_out.push(crate::chat::ChatMsg::tr(
                 "chat.type.achievement",
-                vec![commands::PLAYER_NAME.into(), format!("\u{5}{id}")],
+                vec![self.display_name(), format!("\u{5}{id}")],
             ));
         }
         if !self.chat_out.is_empty() {
@@ -6117,7 +6132,9 @@ impl Sim {
                     _ => None,
                 }
             };
-            let msg = self.splayer.death_message(&names);
+            let mut msg = self.splayer.death_message(&names);
+            // func_145748_c_: the name as its team formats it
+            msg.args[0] = self.display_name();
             events.push(Event::Died(msg, self.splayer.score));
         }
         let v = self.splayer.view();

@@ -442,7 +442,7 @@ impl Sim {
             self.chat_out.extend(out);
         } else {
             self.chat_out
-                .push(ChatMsg::tr("chat.type.text", vec![PLAYER_NAME.into(), t]));
+                .push(ChatMsg::tr("chat.type.text", vec![self.display_name(), t]));
         }
     }
 
@@ -911,7 +911,7 @@ impl Sim {
                 }
                 let mut m = ChatMsg::tr(
                     "chat.type.announcement",
-                    vec![PLAYER_NAME.into(), a.join(" ")],
+                    vec![self.display_name(), a.join(" ")],
                 );
                 m.color = Some('d');
                 out.push(m);
@@ -922,7 +922,7 @@ impl Sim {
                 }
                 out.push(ChatMsg::tr(
                     "chat.type.emote",
-                    vec![PLAYER_NAME.into(), a.join(" ")],
+                    vec![self.display_name(), a.join(" ")],
                 ));
             }
             "summon" => self.summon(a, bpos, out)?,

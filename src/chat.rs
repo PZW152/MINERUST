@@ -44,7 +44,22 @@ impl ChatMsg {
         if self.italic {
             s.push_str("\u{a7}o");
         }
-        let args: Vec<String> = self.args.iter().map(|a| arg_text(a, lang)).collect();
+        // each piece gets the message's own style again (getFormattedText
+        // writes every sibling's formatting code), so the text after a
+        // coloured argument keeps the message's colour
+        let style = s.clone();
+        let args: Vec<String> = self
+            .args
+            .iter()
+            .map(|a| {
+                let t = arg_text(a, lang);
+                if t.contains('\u{a7}') {
+                    format!("{t}\u{a7}r{style}")
+                } else {
+                    t
+                }
+            })
+            .collect();
         s.push_str(&lang.format_raw(&self.key, &args));
         s
     }
