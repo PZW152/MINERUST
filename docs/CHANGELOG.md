@@ -7,9 +7,13 @@
 2026-11-20 以前的長篇開發日誌（每次的驗證方式、量測數字、找到的原因）保存在 git 歷史裡：
 `git show c57b73a:docs/HANDOFF.md` 的第 9 節。
 
+## 2026-12-14
+
+- Anaglyph 3D (GameSettings.anaglyph, EntityRenderer.renderWorld): the world is drawn twice, once per eye, with glColorMask's green/blue and red channels, the two camera offsets on the projection (0.07) and modelview (0.1), depth cleared between the fields and the GUI once over both; the eye that has just been drawn keeps its colour (Vulkan load ops stand in for the masked clear). Textures are converted where they are uploaded (TextureUtil.updateAnaglyph on each mip level, the GUI sheet and the glyph pages), FontRenderer.colorCode's table is built from the option the game started with, and updateFogColor's grey conversion applies to the clear and fog colour; RenderBlocks' anaglyph conversion covers renderStandardBlock (grass, leaves, vines), crossed squares, double plants and stems
+
 ## 2026-11-30
 
-- Spawners make things that are not mobs: lit TNT, falling blocks, items, minecarts, arrows and the rest of EntityList, put in the world when SpawnData gives their data, and counted against MaxNearbyEntities by their own kind; the cage shows a little TNT or block for those (getEntityToRender)
+- `b52adac` - Spawners make things that are not mobs: lit TNT, falling blocks, items, minecarts, arrows and the rest of EntityList, put in the world when SpawnData gives their data, and counted against MaxNearbyEntities by their own kind; the cage shows a little TNT or block for those (getEntityToRender)
 - `d67aa31` - Ghast fireballs can be sent back with an arrow or a snowball, or by another fireball: the ball turns along the look of whoever is behind the hit and becomes theirs (EntityFireball.attackEntityFrom, canBeCollidedWith)
 - `179c0c3` - Skulls can be stood on: their collision box is the head-sized box on the floor or against the wall (BlockSkull.getCollisionBoundingBoxFromPool)
 - `91ede08` - Named containers keep their custom name: a chest, furnace, brewing stand, beacon, dispenser, dropper, hopper or enchanting table placed from a renamed item shows that name as its window title and saves it as CustomName; a renamed command block names its sender

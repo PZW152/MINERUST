@@ -629,6 +629,16 @@ pub fn ascii_index(c: char) -> Option<usize> {
 }
 
 /// `FontRenderer.colorCode`
+///
+/// `FontRenderer`'s constructor builds this table once, from the options the
+/// game started with (`FontRenderer` lines 52-76), so the anaglyph conversion
+/// is captured there and not re-read when the option is toggled later.
+static FONT_ANAGLYPH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_font_anaglyph(on: bool) {
+    FONT_ANAGLYPH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn color_code(i: usize) -> u32 {
     let k = (i >> 3 & 1) as u32 * 85;
     let mut r = (i >> 2 & 1) as u32 * 170 + k;
@@ -636,6 +646,12 @@ pub fn color_code(i: usize) -> u32 {
     let mut b = (i & 1) as u32 * 170 + k;
     if i == 6 {
         r += 85;
+    }
+    if FONT_ANAGLYPH.load(std::sync::atomic::Ordering::Relaxed) {
+        let (r0, g0, b0) = (r, g, b);
+        r = (r0 * 30 + g0 * 59 + b0 * 11) / 100;
+        g = (r0 * 30 + g0 * 70) / 100;
+        b = (r0 * 30 + b0 * 70) / 100;
     }
     if i >= 16 {
         r /= 4;

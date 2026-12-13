@@ -84,7 +84,7 @@ cargo run --release -- --seed 1
   `ModelQuadruped`／`ModelBiped`／`ModelVillager`／`ModelWitch` 等重建，含肢體擺動、頭部轉向、受傷變紅、死亡倒地
 - 生存：挖掘時間、工具耐久、掉落與拾取、物品欄、合成、熔爐、箱子、生命、飢餓、氧氣、摔落與岩漿傷害、
   死亡與重生、經驗條與等級、攻擊生物（武器傷害、暴擊、疾跑擊退）
-- `RenderBlocks`／`EntityRenderer`：方塊 AO、群系混色、液體、光照貼圖、天空與霧、日出日落、星星、雲、動態材質
+- `RenderBlocks`／`EntityRenderer`：方塊 AO、群系混色、液體、光照貼圖、天空與霧、日出日落、星星、雲、動態材質、3D 立體（anaglyph）
 - 聲音：純 Rust（cpal 輸出、lewton 解 Vorbis），經啟動器的資源索引與 sounds.json 解析事件；方塊破壞／放置／腳步、生物叫聲與受傷、弓、爆炸、玩家受傷、背景音樂（MusicTicker），含距離衰減與左右聲道
 - 天氣：World.updateWeather 的降雨／雷雨週期（存檔保存），天空、霧、雲、太陽月亮與光照圖隨雨變暗，雨雪條紋（renderRainSnow，依群系溫度），寒冷群系積雪，雨聲；--weather rain|thunder|clear
 - 粒子：方塊碎屑、煙、火焰、岩漿、滴水、雨滴濺起、爆炸、暴擊、疾跑揚塵、傳送門

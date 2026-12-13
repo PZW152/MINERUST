@@ -602,11 +602,14 @@ fn mesh_block(cx: &Ctx, out: &mut Vec<Vertex>, id: u8, meta: i32, x: i32, y: i32
         }
         Shape::Liquid => liquid(&cx, out, id, x, y, z),
         Shape::Cross => {
-            let tint = match id {
+            let mut tint = match id {
                 block::TALLGRASS if meta != 0 => cx.grass_color_at(x, y, z),
                 block::REEDS => cx.grass_color_at(x, y, z),
                 _ => [1.0; 3],
             };
+            // renderCrossedSquares converts `Block.colorMultiplier` under
+            // EntityRenderer.anaglyphEnable (RenderBlocks lines 3114-3130).
+            tint = rb::anaglyph_color(tint);
             let (mut px, mut py, mut pz) = (lx as f64, y as f64, lz as f64);
             let h = pos_hash(r.ox + x, y, r.oz + z);
             if id == block::TALLGRASS {
@@ -1022,11 +1025,13 @@ fn double_plant(cx: &Ctx, out: &mut Vec<Vertex>, meta: i32, x: i32, y: i32, z: i
     } else {
         y
     };
-    let tint = if variant == 2 || variant == 3 {
+    let mut tint = if variant == 2 || variant == 3 {
         cx.grass_color_at(x, tint_y, z)
     } else {
         [1.0; 3]
     };
+    // RenderBlocks.renderBlockDoublePlant lines 3152-3168.
+    tint = rb::anaglyph_color(tint);
     let color = col(tint[0], tint[1], tint[2]);
     let light = light_bytes(r.bright(x, y, z));
     let (wx, wz) = (r.ox + x, r.oz + z);
@@ -1653,12 +1658,27 @@ fn flower_pot(cx: &Ctx, out: &mut Vec<Vertex>, meta: i32, x: i32, y: i32, z: i32
 fn stem(cx: &Ctx, out: &mut Vec<Vertex>, id: u8, meta: i32, x: i32, y: i32, z: i32) {
     let r = &cx.r;
     let light = light_bytes(r.bright(x, y, z));
-    let col = [
+    let mut col = [
         (meta * 32) as u8,
         (255 - meta * 8) as u8,
         (meta * 4) as u8,
         255,
     ];
+    // RenderBlocks.renderBlockStem converts `BlockStem.getRenderColor` under
+    // EntityRenderer.anaglyphEnable (lines 3228-3245).
+    if rb::anaglyph() {
+        let c = rb::anaglyph_color([
+            col[0] as f32 / 255.0,
+            col[1] as f32 / 255.0,
+            col[2] as f32 / 255.0,
+        ]);
+        col = [
+            (c[0] * 255.0) as u8,
+            (c[1] * 255.0) as u8,
+            (c[2] * 255.0) as u8,
+            255,
+        ];
+    }
     let height = crate::shapes::stem(meta as u8)[4] as f64;
     let fruit = if id == block::PUMPKIN_STEM {
         block::PUMPKIN

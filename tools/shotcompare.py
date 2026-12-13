@@ -253,6 +253,10 @@ SCENES = {
         [f"{x} {y} 137 1" for x in range(-249, -235) for y in range(96, 102)]), hang=";".join([
         "-245 97 137 2 F 345 0", "-244 97 137 2 F 345 1", "-241 97 137 2 F 345 2", "-240 97 137 2 F 345 3",
     ])),
+    # anaglyph 3D: the same day view, with the two colour-masked eye passes,
+    # the anaglyph textures and the flattened fog colour
+    "anaglyph": dict(seed=12345, time=6000, pos=(-242.5, 90.0, 130.5), look=(0.0, 15.0), hud=True,
+                     anaglyph=True),
 }
 
 
@@ -271,13 +275,16 @@ def classpath():
     return ";".join(entries)
 
 
-def write_options(folder: Path):
+def write_options(folder: Path, scene: dict):
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "options.txt").write_text("".join(f"{k}:{v}\n" for k, v in OPTIONS.items()), encoding="utf-8")
+    options = dict(OPTIONS)
+    if scene.get("anaglyph"):
+        options["anaglyph3d"] = "true"
+    (folder / "options.txt").write_text("".join(f"{k}:{v}\n" for k, v in options.items()), encoding="utf-8")
 
 
 def run_vanilla(cp: str, classes: Path, scene: dict, png: Path, game: Path):
-    write_options(game)
+    write_options(game, scene)
     x, y, z = scene["pos"]
     yaw, pitch = scene["look"]
     flags = ([] if scene.get("hud") else ["--hide-gui"]) + (["--debug"] if scene.get("debug") else [])
@@ -305,7 +312,7 @@ def run_vanilla(cp: str, classes: Path, scene: dict, png: Path, game: Path):
 
 
 def run_minerust(exe: Path, scene: dict, png: Path, game: Path):
-    write_options(game)
+    write_options(game, scene)
     x, y, z = scene["pos"]
     yaw, pitch = scene["look"]
     flags = ([] if scene.get("hud") else ["--hide-gui"]) + (["--debug"] if scene.get("debug") else [])
@@ -360,6 +367,7 @@ def main():
     args = sys.argv[1:]
     exe = ROOT / "target/release/minerust.exe"
     out = ROOT / "shots"
+    anaglyph = False
     names = []
     while args:
         a = args.pop(0)
@@ -367,6 +375,8 @@ def main():
             exe = Path(args.pop(0)).resolve()
         elif a == "--out":
             out = Path(args.pop(0)).resolve()
+        elif a == "--anaglyph":
+            anaglyph = True
         else:
             names.append(a)
     names = names or list(SCENES)
@@ -380,22 +390,28 @@ def main():
 
     lines = ["| 場景 | 結果 |", "| --- | --- |"]
     for name in names:
-        scene = SCENES[name]
-        folder = out / name
+        scene = dict(SCENES[name])
+        if anaglyph:
+            scene["anaglyph"] = True
+            name = f"{name}_anaglyph"
+            folder_name = name
+        else:
+            folder_name = name
+        folder = out / folder_name
         if folder.exists():
             shutil.rmtree(folder)
         folder.mkdir(parents=True)
         v, m = folder / "vanilla.png", folder / "minerust.png"
-        print(f"{name}: vanilla ...", flush=True)
+        print(f"{folder_name}: vanilla ...", flush=True)
         run_vanilla(cp, classes, scene, v, folder / "vanilla-game")
-        print(f"{name}: minerust ...", flush=True)
+        print(f"{folder_name}: minerust ...", flush=True)
         run_minerust(exe, scene, m, folder / "minerust-game")
         if not v.exists() or not m.exists():
             result = "screenshot missing (" + ", ".join(p.name for p in (v, m) if not p.exists()) + "), see the logs"
         else:
             result = compare(v, m, folder)
-        print(f"{name}: {result}", flush=True)
-        lines.append(f"| `{name}` | {result} |")
+        print(f"{folder_name}: {result}", flush=True)
+        lines.append(f"| `{folder_name}` | {result} |")
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

@@ -396,6 +396,10 @@ pub struct Globals {
 
 pub struct Frame<'a> {
     pub globals: &'a Globals,
+    /// `EntityRenderer.anaglyph`'s second eye: its own camera (`setupCameraTransform`
+    /// offsets the modelview and projection by 0.1 and 0.07) and fog-free
+    /// globals; the world is drawn twice, once per field.
+    pub anaglyph: Option<&'a Globals>,
     pub cam: [f64; 3],
     /// Selection box of the block under the crosshair: min and max corners
     /// in world coordinates.
@@ -497,6 +501,12 @@ struct Visible {
     sec: GpuSection,
 }
 
+/// `EntityRenderer.anaglyphField`: which copy of a world pipeline an anaglyph
+/// pass draws with (`None` = anaglyph off).
+fn world_pipe(pipes: &[vk::Pipeline; 3], field: Option<usize>) -> vk::Pipeline {
+    pipes[field.map_or(0, |f| f + 1)]
+}
+
 struct PerFrame {
     cmd: vk::CommandBuffer,
     image_available: vk::Semaphore,
@@ -505,6 +515,10 @@ struct PerFrame {
     ubo: vk::Buffer,
     ubo_mem: vk::DeviceMemory,
     ubo_ptr: *mut u8,
+    /// The second eye's `Globals` (`EntityRenderer.anaglyph`).
+    ubo2: vk::Buffer,
+    ubo2_mem: vk::DeviceMemory,
+    ubo2_ptr: *mut u8,
     dynbuf: vk::Buffer,
     dyn_mem: vk::DeviceMemory,
     dyn_ptr: *mut u8,
@@ -529,6 +543,7 @@ struct PerFrame {
     mesh_stage_mem: vk::DeviceMemory,
     mesh_stage_ptr: *mut u8,
     set: vk::DescriptorSet,
+    set2: vk::DescriptorSet,
 }
 
 /// One animated tile frame waiting to be copied into the atlas.
@@ -564,24 +579,26 @@ pub struct Renderer {
     layout: vk::PipelineLayout,
     set_layout: vk::DescriptorSetLayout,
     desc_pool: vk::DescriptorPool,
-    pipe_sky: vk::Pipeline,
-    pipe_portal: vk::Pipeline,
-    pipe_opaque: vk::Pipeline,
-    pipe_translucent: vk::Pipeline,
-    pipe_line: vk::Pipeline,
+    /// World pipelines come in three copies (`anaglyph`: 0 off, 1 left eye,
+    /// 2 right eye).
+    pipe_sky: [vk::Pipeline; 3],
+    pipe_portal: [vk::Pipeline; 3],
+    pipe_opaque: [vk::Pipeline; 3],
+    pipe_translucent: [vk::Pipeline; 3],
+    pipe_line: [vk::Pipeline; 3],
     pipe_ui: vk::Pipeline,
     pipe_gui_glint: vk::Pipeline,
     pipe_gui_vignette: vk::Pipeline,
-    pipe_sky_alpha: vk::Pipeline,
-    pipe_sky_add: vk::Pipeline,
-    pipe_cloud_depth: vk::Pipeline,
-    pipe_cloud_color: vk::Pipeline,
+    pipe_sky_alpha: [vk::Pipeline; 3],
+    pipe_sky_add: [vk::Pipeline; 3],
+    pipe_cloud_depth: [vk::Pipeline; 3],
+    pipe_cloud_color: [vk::Pipeline; 3],
     pipe_gui: vk::Pipeline,
-    pipe_crack: vk::Pipeline,
-    pipe_hand: vk::Pipeline,
-    pipe_world_glint: vk::Pipeline,
-    pipe_additive: vk::Pipeline,
-    pipe_label: vk::Pipeline,
+    pipe_crack: [vk::Pipeline; 3],
+    pipe_hand: [vk::Pipeline; 3],
+    pipe_world_glint: [vk::Pipeline; 3],
+    pipe_additive: [vk::Pipeline; 3],
+    pipe_label: [vk::Pipeline; 3],
     ui_tex: (vk::Image, vk::DeviceMemory, vk::ImageView),
     stars: (vk::Buffer, vk::DeviceMemory, u32),
     cloud_mesh: Option<(vk::Buffer, vk::DeviceMemory, u32)>,
@@ -909,21 +926,21 @@ impl Renderer {
             let pool_sizes = [
                 vk::DescriptorPoolSize {
                     ty: vk::DescriptorType::UNIFORM_BUFFER,
-                    descriptor_count: FRAMES as u32,
+                    descriptor_count: 2 * FRAMES as u32,
                 },
                 vk::DescriptorPoolSize {
                     ty: vk::DescriptorType::SAMPLED_IMAGE,
-                    descriptor_count: 2 * FRAMES as u32,
+                    descriptor_count: 4 * FRAMES as u32,
                 },
                 vk::DescriptorPoolSize {
                     ty: vk::DescriptorType::SAMPLER,
-                    descriptor_count: 2 * FRAMES as u32,
+                    descriptor_count: 4 * FRAMES as u32,
                 },
             ];
             let desc_pool = device
                 .create_descriptor_pool(
                     &vk::DescriptorPoolCreateInfo::default()
-                        .max_sets(FRAMES as u32)
+                        .max_sets(2 * FRAMES as u32)
                         .pool_sizes(&pool_sizes),
                     None,
                 )
@@ -943,6 +960,13 @@ impl Renderer {
             let module = device
                 .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&spv), None)
                 .map_err(|e| e.to_string())?;
+            // `EntityRenderer.renderWorld`'s two anaglyph fields draw with
+            // `glColorMask`: the left eye keeps green and blue, the right eye
+            // red, both with alpha (`RenderGlobal` lines 683-691 and the
+            // second mask in `EntityRenderer` lines 1063-1068). Vulkan has no
+            // dynamic colour write mask, so every world pipeline exists in
+            // three copies: normal, left eye and right eye.
+            let write_mask = std::cell::Cell::new(vk::ColorComponentFlags::RGBA);
             let mk = |vs: &CStr, fs: &CStr, kind_in: u32| -> vk::Pipeline {
                 // kind 13: the GUI pipeline (9) with RenderItem.renderGlint's
                 // additive blend
@@ -1082,11 +1106,13 @@ impl Renderer {
                     } else {
                         vk::CompareOp::LESS_OR_EQUAL
                     });
-                let mut att = vk::PipelineColorBlendAttachmentState::default()
-                    .color_write_mask(vk::ColorComponentFlags::RGBA);
-                if kind == 7 {
-                    att = att.color_write_mask(vk::ColorComponentFlags::empty());
-                }
+                let mut att = vk::PipelineColorBlendAttachmentState::default().color_write_mask(
+                    if kind == 7 {
+                        vk::ColorComponentFlags::empty()
+                    } else {
+                        write_mask.get()
+                    },
+                );
                 if kind == 10 {
                     // glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR)
                     att = att
@@ -1209,24 +1235,46 @@ impl Renderer {
                     .create_graphics_pipelines(vk::PipelineCache::null(), &[info], None)
                     .expect("pipeline creation failed")[0]
             };
-            let pipe_sky = mk(c"vs_sky", c"fs_sky", 0);
-            let pipe_opaque = mk(c"vs_terrain", c"fs_terrain", 1);
-            let pipe_translucent = mk(c"vs_terrain", c"fs_terrain", 2);
-            let pipe_line = mk(c"vs_line", c"fs_line", 3);
+            let mk3 = |vs: &CStr, fs: &CStr, kind_in: u32| -> [vk::Pipeline; 3] {
+                [
+                    {
+                        write_mask.set(vk::ColorComponentFlags::RGBA);
+                        mk(vs, fs, kind_in)
+                    },
+                    {
+                        write_mask.set(
+                            vk::ColorComponentFlags::G
+                                | vk::ColorComponentFlags::B
+                                | vk::ColorComponentFlags::A,
+                        );
+                        mk(vs, fs, kind_in)
+                    },
+                    {
+                        write_mask.set(vk::ColorComponentFlags::R | vk::ColorComponentFlags::A);
+                        mk(vs, fs, kind_in)
+                    },
+                ]
+            };
+            let pipe_sky = mk3(c"vs_sky", c"fs_sky", 0);
+            let pipe_opaque = mk3(c"vs_terrain", c"fs_terrain", 1);
+            let pipe_translucent = mk3(c"vs_terrain", c"fs_terrain", 2);
+            let pipe_line = mk3(c"vs_line", c"fs_line", 3);
+            write_mask.set(vk::ColorComponentFlags::RGBA);
             let pipe_ui = mk(c"vs_line", c"fs_line", 4);
-            let pipe_sky_alpha = mk(c"vs_color", c"fs_color", 5);
-            let pipe_sky_add = mk(c"vs_color", c"fs_color", 6);
-            let pipe_cloud_depth = mk(c"vs_color", c"fs_color_fog", 7);
-            let pipe_cloud_color = mk(c"vs_color", c"fs_color_fog", 8);
+            let pipe_sky_alpha = mk3(c"vs_color", c"fs_color", 5);
+            let pipe_sky_add = mk3(c"vs_color", c"fs_color", 6);
+            let pipe_cloud_depth = mk3(c"vs_color", c"fs_color_fog", 7);
+            let pipe_cloud_color = mk3(c"vs_color", c"fs_color_fog", 8);
+            write_mask.set(vk::ColorComponentFlags::RGBA);
             let pipe_gui = mk(c"vs_ui", c"fs_ui", 9);
             let pipe_gui_glint = mk(c"vs_ui", c"fs_ui", 13);
             let pipe_gui_vignette = mk(c"vs_ui", c"fs_ui", 14);
-            let pipe_crack = mk(c"vs_terrain", c"fs_crack", 10);
-            let pipe_hand = mk(c"vs_terrain", c"fs_terrain", 11);
-            let pipe_world_glint = mk(c"vs_terrain", c"fs_glint", 16);
-            let pipe_additive = mk(c"vs_terrain", c"fs_terrain", 17);
-            let pipe_portal = mk(c"vs_portal", c"fs_portal", 12);
-            let pipe_label = mk(c"vs_terrain", c"fs_terrain", 15);
+            let pipe_crack = mk3(c"vs_terrain", c"fs_crack", 10);
+            let pipe_hand = mk3(c"vs_terrain", c"fs_terrain", 11);
+            let pipe_world_glint = mk3(c"vs_terrain", c"fs_glint", 16);
+            let pipe_additive = mk3(c"vs_terrain", c"fs_terrain", 17);
+            let pipe_portal = mk3(c"vs_portal", c"fs_portal", 12);
+            let pipe_label = mk3(c"vs_terrain", c"fs_terrain", 15);
             device.destroy_shader_module(module, None);
 
             let sampler = device
@@ -1351,7 +1399,9 @@ impl Renderer {
                         .command_buffer_count(FRAMES as u32),
                 )
                 .map_err(|e| e.to_string())?;
-            let layouts = [r.set_layout; FRAMES];
+            // Two sets per frame: the camera's `Globals` and the second
+            // anaglyph eye's.
+            let layouts = [r.set_layout; 2 * FRAMES];
             let sets = r
                 .device
                 .allocate_descriptor_sets(
@@ -1369,6 +1419,12 @@ impl Renderer {
                 let ubo_ptr = r
                     .device
                     .map_memory(ubo_mem, 0, ubo_size, vk::MemoryMapFlags::empty())
+                    .unwrap() as *mut u8;
+                let (ubo2, ubo2_mem) =
+                    r.create_buffer(ubo_size, vk::BufferUsageFlags::UNIFORM_BUFFER, host);
+                let ubo2_ptr = r
+                    .device
+                    .map_memory(ubo2_mem, 0, ubo_size, vk::MemoryMapFlags::empty())
                     .unwrap() as *mut u8;
                 let (dynbuf, dyn_mem) =
                     r.create_buffer(DYN_SIZE, vk::BufferUsageFlags::VERTEX_BUFFER, host);
@@ -1424,6 +1480,11 @@ impl Renderer {
                     offset: 0,
                     range: ubo_size,
                 }];
+                let bi2 = [vk::DescriptorBufferInfo {
+                    buffer: ubo2,
+                    offset: 0,
+                    range: ubo_size,
+                }];
                 let ii = [vk::DescriptorImageInfo {
                     sampler: vk::Sampler::null(),
                     image_view: r.atlas.2,
@@ -1439,34 +1500,36 @@ impl Renderer {
                     image_view: vk::ImageView::null(),
                     image_layout: vk::ImageLayout::UNDEFINED,
                 }];
-                let writes = [
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(sets[i])
-                        .dst_binding(0)
-                        .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
-                        .buffer_info(&bi),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(sets[i])
-                        .dst_binding(1)
-                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                        .image_info(&ii),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(sets[i])
-                        .dst_binding(2)
-                        .descriptor_type(vk::DescriptorType::SAMPLER)
-                        .image_info(&si),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(sets[i])
-                        .dst_binding(3)
-                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                        .image_info(&ui_info),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(sets[i])
-                        .dst_binding(4)
-                        .descriptor_type(vk::DescriptorType::SAMPLER)
-                        .image_info(&sl),
-                ];
-                r.device.update_descriptor_sets(&writes, &[]);
+                for (dst, buffer_info) in [(sets[2 * i], &bi[..]), (sets[2 * i + 1], &bi2[..])] {
+                    let writes = [
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(dst)
+                            .dst_binding(0)
+                            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                            .buffer_info(buffer_info),
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(dst)
+                            .dst_binding(1)
+                            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                            .image_info(&ii),
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(dst)
+                            .dst_binding(2)
+                            .descriptor_type(vk::DescriptorType::SAMPLER)
+                            .image_info(&si),
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(dst)
+                            .dst_binding(3)
+                            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                            .image_info(&ui_info),
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(dst)
+                            .dst_binding(4)
+                            .descriptor_type(vk::DescriptorType::SAMPLER)
+                            .image_info(&sl),
+                    ];
+                    r.device.update_descriptor_sets(&writes, &[]);
+                }
                 let sem = vk::SemaphoreCreateInfo::default();
                 r.frames.push(PerFrame {
                     cmd: cmds[i],
@@ -1482,6 +1545,9 @@ impl Renderer {
                     ubo,
                     ubo_mem,
                     ubo_ptr,
+                    ubo2,
+                    ubo2_mem,
+                    ubo2_ptr,
                     dynbuf,
                     dyn_mem,
                     dyn_ptr,
@@ -1501,7 +1567,8 @@ impl Renderer {
                     mesh_stage,
                     mesh_stage_mem,
                     mesh_stage_ptr,
-                    set: sets[i],
+                    set: sets[2 * i],
+                    set2: sets[2 * i + 1],
                 });
             }
             Ok(r)
@@ -2453,9 +2520,11 @@ impl Renderer {
                 image_available,
                 render_finished,
                 set,
+                set2,
                 dynbuf,
                 dyn_ptr,
                 ubo_ptr,
+                ubo2_ptr,
                 dyn2,
                 dyn2_ptr,
                 stage,
@@ -2468,9 +2537,11 @@ impl Renderer {
                     f.image_available,
                     f.render_finished,
                     f.set,
+                    f.set2,
                     f.dynbuf,
                     f.dyn_ptr,
                     f.ubo_ptr,
+                    f.ubo2_ptr,
                     f.dyn2,
                     f.dyn2_ptr,
                     f.stage,
@@ -2506,6 +2577,13 @@ impl Renderer {
                 ubo_ptr,
                 std::mem::size_of::<Globals>(),
             );
+            if let Some(g) = frame.anaglyph {
+                std::ptr::copy_nonoverlapping(
+                    g as *const Globals as *const u8,
+                    ubo2_ptr,
+                    std::mem::size_of::<Globals>(),
+                );
+            }
 
             // Dynamic geometry: selection box lines + crosshair quads.
             let mut dynv: Vec<[f32; 3]> = Vec::new();
@@ -2905,263 +2983,430 @@ impl Renderer {
             };
             push([0.0; 4], [0.0; 4]);
 
-            dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_sky);
-            dev.cmd_draw(cmd, 3, 1, 0, 0);
+            let anaglyph = frame.anaglyph.is_some();
+            let fields = if anaglyph { 2 } else { 1 };
+            for pass in 0..fields {
+                let field = if anaglyph { Some(pass) } else { None };
+                let pipe = |p: &[vk::Pipeline; 3]| world_pipe(p, field);
+                if pass > 0 {
+                    // `EntityRenderer.renderWorld` clears each anaglyph field
+                    // afresh: the colour of the first eye stays, the depth
+                    // buffer starts over (lines 929-945).
+                    dev.cmd_end_rendering(cmd);
+                    let color_load = [vk::RenderingAttachmentInfo::default()
+                        .image_view(self.views[image_index as usize])
+                        .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                        .load_op(vk::AttachmentLoadOp::LOAD)
+                        .store_op(vk::AttachmentStoreOp::STORE)];
+                    let depth_clear = [vk::RenderingAttachmentInfo::default()
+                        .image_view(self.depth.2)
+                        .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+                        .load_op(vk::AttachmentLoadOp::CLEAR)
+                        .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                        .clear_value(clears[1])];
+                    dev.cmd_begin_rendering(
+                        cmd,
+                        &vk::RenderingInfo::default()
+                            .render_area(area)
+                            .layer_count(1)
+                            .color_attachments(&color_load)
+                            .depth_attachment(&depth_clear[0]),
+                    );
+                    dev.cmd_set_viewport(
+                        cmd,
+                        0,
+                        &[vk::Viewport {
+                            x: 0.0,
+                            y: 0.0,
+                            width: self.extent.width as f32,
+                            height: self.extent.height as f32,
+                            min_depth: 0.0,
+                            max_depth: 1.0,
+                        }],
+                    );
+                    dev.cmd_set_scissor(cmd, 0, &[area]);
+                    dev.cmd_set_line_width(cmd, 1.0);
+                    dev.cmd_bind_descriptor_sets(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.layout,
+                        0,
+                        &[set2],
+                        &[],
+                    );
+                }
+                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipe(&self.pipe_sky));
+                dev.cmd_draw(cmd, 3, 1, 0, 0);
 
-            dev.cmd_bind_index_buffer(cmd, self.index_buf.0, 0, vk::IndexType::UINT32);
-            if fan_count > 0 {
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_sky_alpha);
-                push([0.0; 4], [1.0; 4]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[dyn2], &[0]);
-                dev.cmd_draw(cmd, fan_count, 1, 0, 0);
-            }
-            if frame.star_brightness > 0.0 && self.stars.2 > 0 {
-                let b = frame.star_brightness;
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_sky_add);
-                push([0.0, 0.0, 0.0, 2.0], [b, b, b, b]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[self.stars.0], &[0]);
-                dev.cmd_draw_indexed(cmd, self.stars.2 * 6, 1, 0, 0, 0);
-            }
-            // Fancy clouds: depth first, then colour, so only the nearest
-            // surface of the layer is blended.
-            let draw_clouds = |c: &CloudDraw| {
-                if let Some((buf, _, quads)) = self.cloud_mesh {
-                    dev.cmd_bind_vertex_buffers(cmd, 0, &[buf], &[0]);
-                    push(
-                        [c.offset[0], c.offset[1], c.offset[2], 0.0],
-                        [c.color[0], c.color[1], c.color[2], 0.8],
-                    );
+                dev.cmd_bind_index_buffer(cmd, self.index_buf.0, 0, vk::IndexType::UINT32);
+                if fan_count > 0 {
                     dev.cmd_bind_pipeline(
                         cmd,
                         vk::PipelineBindPoint::GRAPHICS,
-                        self.pipe_cloud_depth,
+                        pipe(&self.pipe_sky_alpha),
                     );
-                    dev.cmd_draw_indexed(cmd, quads * 6, 1, 0, 0, 0);
+                    push([0.0; 4], [1.0; 4]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[dyn2], &[0]);
+                    dev.cmd_draw(cmd, fan_count, 1, 0, 0);
+                }
+                if frame.star_brightness > 0.0 && self.stars.2 > 0 {
+                    let b = frame.star_brightness;
                     dev.cmd_bind_pipeline(
                         cmd,
                         vk::PipelineBindPoint::GRAPHICS,
-                        self.pipe_cloud_color,
+                        pipe(&self.pipe_sky_add),
                     );
-                    dev.cmd_draw_indexed(cmd, quads * 6, 1, 0, 0, 0);
+                    push([0.0, 0.0, 0.0, 2.0], [b, b, b, b]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[self.stars.0], &[0]);
+                    dev.cmd_draw_indexed(cmd, self.stars.2 * 6, 1, 0, 0, 0);
                 }
-            };
-            if let Some(c) = &frame.clouds {
-                if c.before_terrain {
-                    draw_clouds(c);
-                }
-            }
-            dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_opaque);
-            let mut bound = u32::MAX;
-            for v in &visible {
-                let (o, s) = (v.origin, v.sec);
-                if s.opaque_quads > 0 {
-                    if s.block != bound {
-                        bound = s.block;
-                        let b = self.arena[bound as usize].buffer;
-                        dev.cmd_bind_vertex_buffers(cmd, 0, &[b], &[0]);
+                // Fancy clouds: depth first, then colour, so only the nearest
+                // surface of the layer is blended.
+                let draw_clouds = |c: &CloudDraw| {
+                    if let Some((buf, _, quads)) = self.cloud_mesh {
+                        dev.cmd_bind_vertex_buffers(cmd, 0, &[buf], &[0]);
+                        push(
+                            [c.offset[0], c.offset[1], c.offset[2], 0.0],
+                            [c.color[0], c.color[1], c.color[2], 0.8],
+                        );
+                        dev.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            pipe(&self.pipe_cloud_depth),
+                        );
+                        dev.cmd_draw_indexed(cmd, quads * 6, 1, 0, 0, 0);
+                        dev.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            pipe(&self.pipe_cloud_color),
+                        );
+                        dev.cmd_draw_indexed(cmd, quads * 6, 1, 0, 0, 0);
                     }
-                    push([o[0], o[1], o[2], 0.0], [0.5, 0.0, 0.0, 0.0]);
-                    dev.cmd_draw_indexed(cmd, s.opaque_quads * 6, 1, 0, s.first as i32, 0);
-                }
-            }
-            // Dropped items, then the crack overlay, all camera-relative quads.
-            let vsz = std::mem::size_of::<Vertex>();
-            let cap = WORLD_BUF_SIZE as usize / vsz;
-            let n_dyn = frame.dynamic.len().min(cap);
-            let n_crack = frame.crack.len().min(cap - n_dyn);
-            let n_hand = frame.hand.len().min(cap - n_dyn - n_crack);
-            let n_weather = frame.weather.len().min(cap - n_dyn - n_crack - n_hand);
-            let n_portal = frame
-                .end_portals
-                .len()
-                .min(cap - n_dyn - n_crack - n_hand - n_weather);
-            let n_label = frame
-                .labels
-                .len()
-                .min(cap - n_dyn - n_crack - n_hand - n_weather - n_portal);
-            let wptr = self.frames[fi].world_ptr;
-            let wbuf = self.frames[fi].world_buf;
-            std::ptr::copy_nonoverlapping(frame.dynamic.as_ptr() as *const u8, wptr, n_dyn * vsz);
-            std::ptr::copy_nonoverlapping(
-                frame.crack.as_ptr() as *const u8,
-                wptr.add(n_dyn * vsz),
-                n_crack * vsz,
-            );
-            std::ptr::copy_nonoverlapping(
-                frame.hand.as_ptr() as *const u8,
-                wptr.add((n_dyn + n_crack) * vsz),
-                n_hand * vsz,
-            );
-            std::ptr::copy_nonoverlapping(
-                frame.weather.as_ptr() as *const u8,
-                wptr.add((n_dyn + n_crack + n_hand) * vsz),
-                n_weather * vsz,
-            );
-            let portal_at = n_dyn + n_crack + n_hand + n_weather;
-            std::ptr::copy_nonoverlapping(
-                frame.end_portals.as_ptr() as *const u8,
-                wptr.add(portal_at * vsz),
-                n_portal * vsz,
-            );
-            let label_at = portal_at + n_portal;
-            std::ptr::copy_nonoverlapping(
-                frame.labels.as_ptr() as *const u8,
-                wptr.add(label_at * vsz),
-                n_label * vsz,
-            );
-            let glint_at = label_at + n_label;
-            let n_glint = frame.glint.len().min(cap - glint_at);
-            std::ptr::copy_nonoverlapping(
-                frame.glint.as_ptr() as *const u8,
-                wptr.add(glint_at * vsz),
-                n_glint * vsz,
-            );
-            let hglint_at = glint_at + n_glint;
-            let n_hglint = frame.hand_glint.len().min(cap - hglint_at);
-            std::ptr::copy_nonoverlapping(
-                frame.hand_glint.as_ptr() as *const u8,
-                wptr.add(hglint_at * vsz),
-                n_hglint * vsz,
-            );
-            let add_at = hglint_at + n_hglint;
-            let n_add = frame.additive.len().min(cap - add_at);
-            std::ptr::copy_nonoverlapping(
-                frame.additive.as_ptr() as *const u8,
-                wptr.add(add_at * vsz),
-                n_add * vsz,
-            );
-            if n_dyn >= 4 {
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_opaque);
-                push([0.0; 4], [0.0; 4]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[0]);
-                dev.cmd_draw_indexed(cmd, (n_dyn / 4) as u32 * 6, 1, 0, 0, 0);
-            }
-            if n_glint >= 4 {
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_world_glint);
-                push([0.0; 4], frame.glint_rect);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(glint_at * vsz) as u64]);
-                dev.cmd_draw_indexed(cmd, (n_glint / 4) as u32 * 6, 1, 0, 0, 0);
-            }
-            // Tile entity renderers after the entities (RenderEndPortal).
-            if n_portal >= 4 {
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_portal);
-                push([0.0; 4], [0.0; 4]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(portal_at * vsz) as u64]);
-                dev.cmd_draw_indexed(cmd, (n_portal / 4) as u32 * 6, 1, 0, 0, 0);
-            }
-            if n_crack >= 4 {
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_crack);
-                push([0.0; 4], [0.0; 4]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(n_dyn * vsz) as u64]);
-                dev.cmd_draw_indexed(cmd, (n_crack / 4) as u32 * 6, 1, 0, 0, 0);
-            }
-            if outline_count > 0 {
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_line);
-                if self.wide_lines {
-                    dev.cmd_set_line_width(cmd, 2.0);
-                }
-                push([0.0; 4], [0.0, 0.0, 0.0, 0.4]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[dynbuf], &[0]);
-                dev.cmd_draw(cmd, outline_count, 1, 0, 0);
-            }
-            if line_count > 0 {
-                // RenderFish: GL_LINE_STRIP, setColorOpaque_I(0), width 1
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_line);
-                if self.wide_lines {
-                    dev.cmd_set_line_width(cmd, 1.0);
-                }
-                push([0.0; 4], [0.0, 0.0, 0.0, 1.0]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[dynbuf], &[0]);
-                dev.cmd_draw(cmd, line_count, 1, line_first, 0);
-            }
-            if hit_count > 0 {
-                // drawOutlinedBoundingBox(box, 16777215), line width 1
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_line);
-                if self.wide_lines {
-                    dev.cmd_set_line_width(cmd, 1.0);
-                }
-                push([0.0; 4], [1.0, 1.0, 1.0, 1.0]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[dynbuf], &[0]);
-                dev.cmd_draw(cmd, hit_count, 1, hit_first, 0);
-            }
-            dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_translucent);
-            let mut bound = u32::MAX;
-            for v in visible.iter().rev() {
-                let (o, s) = (v.origin, v.sec);
-                if s.translucent_quads > 0 {
-                    if s.block != bound {
-                        bound = s.block;
-                        let b = self.arena[bound as usize].buffer;
-                        dev.cmd_bind_vertex_buffers(cmd, 0, &[b], &[0]);
+                };
+                if let Some(c) = &frame.clouds {
+                    if c.before_terrain {
+                        draw_clouds(c);
                     }
-                    push([o[0], o[1], o[2], 0.0], [0.0; 4]);
-                    dev.cmd_draw_indexed(
+                }
+                dev.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    pipe(&self.pipe_opaque),
+                );
+                let mut bound = u32::MAX;
+                for v in &visible {
+                    let (o, s) = (v.origin, v.sec);
+                    if s.opaque_quads > 0 {
+                        if s.block != bound {
+                            bound = s.block;
+                            let b = self.arena[bound as usize].buffer;
+                            dev.cmd_bind_vertex_buffers(cmd, 0, &[b], &[0]);
+                        }
+                        push([o[0], o[1], o[2], 0.0], [0.5, 0.0, 0.0, 0.0]);
+                        dev.cmd_draw_indexed(cmd, s.opaque_quads * 6, 1, 0, s.first as i32, 0);
+                    }
+                }
+                // Dropped items, then the crack overlay, all camera-relative quads.
+                let vsz = std::mem::size_of::<Vertex>();
+                let cap = WORLD_BUF_SIZE as usize / vsz;
+                let n_dyn = frame.dynamic.len().min(cap);
+                let n_crack = frame.crack.len().min(cap - n_dyn);
+                let n_hand = frame.hand.len().min(cap - n_dyn - n_crack);
+                let n_weather = frame.weather.len().min(cap - n_dyn - n_crack - n_hand);
+                let n_portal = frame
+                    .end_portals
+                    .len()
+                    .min(cap - n_dyn - n_crack - n_hand - n_weather);
+                let n_label = frame
+                    .labels
+                    .len()
+                    .min(cap - n_dyn - n_crack - n_hand - n_weather - n_portal);
+                let wptr = self.frames[fi].world_ptr;
+                let wbuf = self.frames[fi].world_buf;
+                std::ptr::copy_nonoverlapping(
+                    frame.dynamic.as_ptr() as *const u8,
+                    wptr,
+                    n_dyn * vsz,
+                );
+                std::ptr::copy_nonoverlapping(
+                    frame.crack.as_ptr() as *const u8,
+                    wptr.add(n_dyn * vsz),
+                    n_crack * vsz,
+                );
+                std::ptr::copy_nonoverlapping(
+                    frame.hand.as_ptr() as *const u8,
+                    wptr.add((n_dyn + n_crack) * vsz),
+                    n_hand * vsz,
+                );
+                std::ptr::copy_nonoverlapping(
+                    frame.weather.as_ptr() as *const u8,
+                    wptr.add((n_dyn + n_crack + n_hand) * vsz),
+                    n_weather * vsz,
+                );
+                let portal_at = n_dyn + n_crack + n_hand + n_weather;
+                std::ptr::copy_nonoverlapping(
+                    frame.end_portals.as_ptr() as *const u8,
+                    wptr.add(portal_at * vsz),
+                    n_portal * vsz,
+                );
+                let label_at = portal_at + n_portal;
+                std::ptr::copy_nonoverlapping(
+                    frame.labels.as_ptr() as *const u8,
+                    wptr.add(label_at * vsz),
+                    n_label * vsz,
+                );
+                let glint_at = label_at + n_label;
+                let n_glint = frame.glint.len().min(cap - glint_at);
+                std::ptr::copy_nonoverlapping(
+                    frame.glint.as_ptr() as *const u8,
+                    wptr.add(glint_at * vsz),
+                    n_glint * vsz,
+                );
+                let hglint_at = glint_at + n_glint;
+                let n_hglint = frame.hand_glint.len().min(cap - hglint_at);
+                std::ptr::copy_nonoverlapping(
+                    frame.hand_glint.as_ptr() as *const u8,
+                    wptr.add(hglint_at * vsz),
+                    n_hglint * vsz,
+                );
+                let add_at = hglint_at + n_hglint;
+                let n_add = frame.additive.len().min(cap - add_at);
+                std::ptr::copy_nonoverlapping(
+                    frame.additive.as_ptr() as *const u8,
+                    wptr.add(add_at * vsz),
+                    n_add * vsz,
+                );
+                if n_dyn >= 4 {
+                    dev.cmd_bind_pipeline(
                         cmd,
-                        s.translucent_quads * 6,
-                        1,
-                        0,
-                        (s.first + s.opaque_quads * 4) as i32,
-                        0,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_opaque),
                     );
+                    push([0.0; 4], [0.0; 4]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[0]);
+                    dev.cmd_draw_indexed(cmd, (n_dyn / 4) as u32 * 6, 1, 0, 0, 0);
+                }
+                if n_glint >= 4 {
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_world_glint),
+                    );
+                    push([0.0; 4], frame.glint_rect);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(glint_at * vsz) as u64]);
+                    dev.cmd_draw_indexed(cmd, (n_glint / 4) as u32 * 6, 1, 0, 0, 0);
+                }
+                // Tile entity renderers after the entities (RenderEndPortal).
+                if n_portal >= 4 {
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_portal),
+                    );
+                    push([0.0; 4], [0.0; 4]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(portal_at * vsz) as u64]);
+                    dev.cmd_draw_indexed(cmd, (n_portal / 4) as u32 * 6, 1, 0, 0, 0);
+                }
+                if n_crack >= 4 {
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_crack),
+                    );
+                    push([0.0; 4], [0.0; 4]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(n_dyn * vsz) as u64]);
+                    dev.cmd_draw_indexed(cmd, (n_crack / 4) as u32 * 6, 1, 0, 0, 0);
+                }
+                if outline_count > 0 {
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_line),
+                    );
+                    if self.wide_lines {
+                        dev.cmd_set_line_width(cmd, 2.0);
+                    }
+                    push([0.0; 4], [0.0, 0.0, 0.0, 0.4]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[dynbuf], &[0]);
+                    dev.cmd_draw(cmd, outline_count, 1, 0, 0);
+                }
+                if line_count > 0 {
+                    // RenderFish: GL_LINE_STRIP, setColorOpaque_I(0), width 1
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_line),
+                    );
+                    if self.wide_lines {
+                        dev.cmd_set_line_width(cmd, 1.0);
+                    }
+                    push([0.0; 4], [0.0, 0.0, 0.0, 1.0]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[dynbuf], &[0]);
+                    dev.cmd_draw(cmd, line_count, 1, line_first, 0);
+                }
+                if hit_count > 0 {
+                    // drawOutlinedBoundingBox(box, 16777215), line width 1
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_line),
+                    );
+                    if self.wide_lines {
+                        dev.cmd_set_line_width(cmd, 1.0);
+                    }
+                    push([0.0; 4], [1.0, 1.0, 1.0, 1.0]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[dynbuf], &[0]);
+                    dev.cmd_draw(cmd, hit_count, 1, hit_first, 0);
+                }
+                dev.cmd_bind_pipeline(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    pipe(&self.pipe_translucent),
+                );
+                let mut bound = u32::MAX;
+                for v in visible.iter().rev() {
+                    let (o, s) = (v.origin, v.sec);
+                    if s.translucent_quads > 0 {
+                        if s.block != bound {
+                            bound = s.block;
+                            let b = self.arena[bound as usize].buffer;
+                            dev.cmd_bind_vertex_buffers(cmd, 0, &[b], &[0]);
+                        }
+                        push([o[0], o[1], o[2], 0.0], [0.0; 4]);
+                        dev.cmd_draw_indexed(
+                            cmd,
+                            s.translucent_quads * 6,
+                            1,
+                            0,
+                            (s.first + s.opaque_quads * 4) as i32,
+                            0,
+                        );
+                    }
+                }
+                if n_weather >= 4 {
+                    push([0.0; 4], [0.0; 4]);
+                    dev.cmd_bind_vertex_buffers(
+                        cmd,
+                        0,
+                        &[wbuf],
+                        &[((n_dyn + n_crack + n_hand) * vsz) as u64],
+                    );
+                    dev.cmd_draw_indexed(cmd, (n_weather / 4) as u32 * 6, 1, 0, 0, 0);
+                }
+                if n_add >= 4 {
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_additive),
+                    );
+                    push([0.0; 4], [0.0; 4]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(add_at * vsz) as u64]);
+                    dev.cmd_draw_indexed(cmd, (n_add / 4) as u32 * 6, 1, 0, 0, 0);
+                }
+                if let Some(c) = &frame.clouds {
+                    if !c.before_terrain {
+                        draw_clouds(c);
+                    }
+                }
+                if n_label >= 4 {
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_label),
+                    );
+                    push([0.0; 4], [0.0; 4]);
+                    dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(label_at * vsz) as u64]);
+                    dev.cmd_draw_indexed(cmd, (n_label / 4) as u32 * 6, 1, 0, 0, 0);
+                }
+                // First-person hand: its own depth range (EntityRenderer.renderHand
+                // clears the depth buffer first).
+                if n_hand >= 4 {
+                    let clear = [vk::ClearAttachment {
+                        aspect_mask: vk::ImageAspectFlags::DEPTH,
+                        color_attachment: 0,
+                        clear_value: vk::ClearValue {
+                            depth_stencil: vk::ClearDepthStencilValue {
+                                depth: 1.0,
+                                stencil: 0,
+                            },
+                        },
+                    }];
+                    let rect = [vk::ClearRect {
+                        rect: area,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    }];
+                    dev.cmd_clear_attachments(cmd, &clear, &rect);
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        pipe(&self.pipe_hand),
+                    );
+                    push([0.0, 0.0, 0.0, 1.0], [0.0; 4]);
+                    dev.cmd_bind_index_buffer(cmd, self.index_buf.0, 0, vk::IndexType::UINT32);
+                    dev.cmd_bind_vertex_buffers(
+                        cmd,
+                        0,
+                        &[wbuf],
+                        &[((n_dyn + n_crack) * vsz) as u64],
+                    );
+                    dev.cmd_draw_indexed(cmd, (n_hand / 4) as u32 * 6, 1, 0, 0, 0);
+                    if n_hglint >= 4 {
+                        dev.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            pipe(&self.pipe_world_glint),
+                        );
+                        push([0.0, 0.0, 0.0, 1.0], frame.glint_rect);
+                        dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(hglint_at * vsz) as u64]);
+                        dev.cmd_draw_indexed(cmd, (n_hglint / 4) as u32 * 6, 1, 0, 0, 0);
+                    }
                 }
             }
-            if n_weather >= 4 {
-                push([0.0; 4], [0.0; 4]);
-                dev.cmd_bind_vertex_buffers(
+            if anaglyph {
+                // The GUI is drawn once, over both eyes, with the full colour
+                // mask again (`EntityRenderer` line 1103 resets it before the
+                // overlay).
+                dev.cmd_end_rendering(cmd);
+                let color_load = [vk::RenderingAttachmentInfo::default()
+                    .image_view(self.views[image_index as usize])
+                    .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::LOAD)
+                    .store_op(vk::AttachmentStoreOp::STORE)];
+                let depth_load = [vk::RenderingAttachmentInfo::default()
+                    .image_view(self.depth.2)
+                    .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::LOAD)
+                    .store_op(vk::AttachmentStoreOp::DONT_CARE)];
+                dev.cmd_begin_rendering(
+                    cmd,
+                    &vk::RenderingInfo::default()
+                        .render_area(area)
+                        .layer_count(1)
+                        .color_attachments(&color_load)
+                        .depth_attachment(&depth_load[0]),
+                );
+                dev.cmd_set_viewport(
                     cmd,
                     0,
-                    &[wbuf],
-                    &[((n_dyn + n_crack + n_hand) * vsz) as u64],
+                    &[vk::Viewport {
+                        x: 0.0,
+                        y: 0.0,
+                        width: self.extent.width as f32,
+                        height: self.extent.height as f32,
+                        min_depth: 0.0,
+                        max_depth: 1.0,
+                    }],
                 );
-                dev.cmd_draw_indexed(cmd, (n_weather / 4) as u32 * 6, 1, 0, 0, 0);
-            }
-            if n_add >= 4 {
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_additive);
-                push([0.0; 4], [0.0; 4]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(add_at * vsz) as u64]);
-                dev.cmd_draw_indexed(cmd, (n_add / 4) as u32 * 6, 1, 0, 0, 0);
-            }
-            if let Some(c) = &frame.clouds {
-                if !c.before_terrain {
-                    draw_clouds(c);
-                }
-            }
-            if n_label >= 4 {
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_label);
-                push([0.0; 4], [0.0; 4]);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(label_at * vsz) as u64]);
-                dev.cmd_draw_indexed(cmd, (n_label / 4) as u32 * 6, 1, 0, 0, 0);
-            }
-            // First-person hand: its own depth range (EntityRenderer.renderHand
-            // clears the depth buffer first).
-            if n_hand >= 4 {
-                let clear = [vk::ClearAttachment {
-                    aspect_mask: vk::ImageAspectFlags::DEPTH,
-                    color_attachment: 0,
-                    clear_value: vk::ClearValue {
-                        depth_stencil: vk::ClearDepthStencilValue {
-                            depth: 1.0,
-                            stencil: 0,
-                        },
-                    },
-                }];
-                let rect = [vk::ClearRect {
-                    rect: area,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                }];
-                dev.cmd_clear_attachments(cmd, &clear, &rect);
-                dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_hand);
-                push([0.0, 0.0, 0.0, 1.0], [0.0; 4]);
-                dev.cmd_bind_index_buffer(cmd, self.index_buf.0, 0, vk::IndexType::UINT32);
-                dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[((n_dyn + n_crack) * vsz) as u64]);
-                dev.cmd_draw_indexed(cmd, (n_hand / 4) as u32 * 6, 1, 0, 0, 0);
-                if n_hglint >= 4 {
-                    dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_world_glint);
-                    push([0.0, 0.0, 0.0, 1.0], frame.glint_rect);
-                    dev.cmd_bind_vertex_buffers(cmd, 0, &[wbuf], &[(hglint_at * vsz) as u64]);
-                    dev.cmd_draw_indexed(cmd, (n_hglint / 4) as u32 * 6, 1, 0, 0, 0);
-                }
+                dev.cmd_set_scissor(cmd, 0, &[area]);
+                dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.layout,
+                    0,
+                    &[set],
+                    &[],
+                );
             }
             // GUI: positions are in scaled GUI pixels with the origin top-left.
             let ui_count = frame.ui.len();
@@ -3465,6 +3710,8 @@ impl Drop for Renderer {
                 self.device.free_memory(f.dyn2_mem, None);
                 self.device.destroy_buffer(f.stage, None);
                 self.device.free_memory(f.stage_mem, None);
+                self.device.destroy_buffer(f.ubo2, None);
+                self.device.free_memory(f.ubo2_mem, None);
                 self.device.destroy_buffer(f.ui_buf, None);
                 self.device.free_memory(f.ui_mem, None);
                 self.device.destroy_buffer(f.world_buf, None);
@@ -3484,32 +3731,34 @@ impl Drop for Renderer {
             self.device.destroy_image(self.ui_tex.0, None);
             self.device.free_memory(self.ui_tex.1, None);
             self.device.destroy_pipeline(self.pipe_gui, None);
-            self.device.destroy_pipeline(self.pipe_crack, None);
-            self.device.destroy_pipeline(self.pipe_hand, None);
-            self.device.destroy_pipeline(self.pipe_world_glint, None);
-            self.device.destroy_pipeline(self.pipe_additive, None);
-            self.device.destroy_pipeline(self.pipe_portal, None);
-            self.device.destroy_pipeline(self.pipe_label, None);
+            self.device.destroy_pipeline(self.pipe_ui, None);
+            self.device.destroy_pipeline(self.pipe_gui_glint, None);
+            self.device.destroy_pipeline(self.pipe_gui_vignette, None);
             self.device.destroy_buffer(self.stars.0, None);
             self.device.free_memory(self.stars.1, None);
             if let Some((b, m, _)) = self.cloud_mesh.take() {
                 self.device.destroy_buffer(b, None);
                 self.device.free_memory(m, None);
             }
-            for p in [
+            for pipes in [
                 self.pipe_sky,
                 self.pipe_opaque,
                 self.pipe_translucent,
                 self.pipe_line,
-                self.pipe_ui,
-                self.pipe_gui_glint,
-                self.pipe_gui_vignette,
                 self.pipe_sky_alpha,
                 self.pipe_sky_add,
                 self.pipe_cloud_depth,
                 self.pipe_cloud_color,
+                self.pipe_crack,
+                self.pipe_hand,
+                self.pipe_world_glint,
+                self.pipe_additive,
+                self.pipe_portal,
+                self.pipe_label,
             ] {
-                self.device.destroy_pipeline(p, None);
+                for p in pipes {
+                    self.device.destroy_pipeline(p, None);
+                }
             }
             self.device.destroy_pipeline_layout(self.layout, None);
             self.device

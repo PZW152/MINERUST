@@ -1041,6 +1041,13 @@ impl ApplicationHandler for App {
                 .map_err(|e| format!("{}: {e}", jar_path.display()))?;
             let mut jar =
                 zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", jar_path.display()))?;
+            let game_dir = std::env::current_dir().unwrap_or_default();
+            let settings = settings::GameSettings::load(&game_dir);
+            // `TextureUtil.copyToBuffer` and `FontRenderer`'s constructor read
+            // `GameSettings.anaglyph` when the textures and the font are first
+            // built; both come from the options the game starts with.
+            render::atlas::set_anaglyph(settings.anaglyph);
+            crate::gui::set_font_anaglyph(settings.anaglyph);
             let atlas = Arc::new(render::atlas::Atlas::load(&mut jar)?);
             atlas.glyphs.lock().unwrap().set_jar(jar_path.clone());
             self.atlas = Some(atlas.clone());
@@ -1055,8 +1062,6 @@ impl ApplicationHandler for App {
             let assets = root
                 .as_ref()
                 .and_then(|r| assets::Assets::open(&r.join("assets")));
-            let game_dir = std::env::current_dir().unwrap_or_default();
-            let settings = settings::GameSettings::load(&game_dir);
             let mut splashes = Vec::new();
             if let Ok(mut f) = jar.by_name("assets/minecraft/texts/splashes.txt") {
                 use std::io::Read;

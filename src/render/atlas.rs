@@ -117,7 +117,15 @@ impl GlyphCache {
             for x in 0..cell.min(16) {
                 let s = (((sy + y) * img.w + sx + x) * 4) as usize;
                 let d = (((dy + y) * 1024 + dx + x) * 4) as usize;
-                self.pixels[d..d + 4].copy_from_slice(&img.rgba[s..s + 4]);
+                // The glyph pages are textures too (`copyToBuffer`).
+                let mut p = [
+                    img.rgba[s],
+                    img.rgba[s + 1],
+                    img.rgba[s + 2],
+                    img.rgba[s + 3],
+                ];
+                anaglyph_tex(&mut p);
+                self.pixels[d..d + 4].copy_from_slice(&p);
             }
         }
         self.slots.insert(c, slot);
@@ -224,7 +232,11 @@ pub fn mip_chain(mut px: Vec<u8>, size: u32) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut s = size;
     for level in 0..MIP_LEVELS {
-        out.push(px.clone());
+        // Generated from the raw pixels, then converted as `uploadTextureMipmap`
+        // converts each level it uploads.
+        let mut lev = px.clone();
+        anaglyph_tex(&mut lev);
+        out.push(lev);
         if s > 1 && level + 1 < MIP_LEVELS {
             px = downsample(&px, s, transparent);
             s /= 2;
@@ -266,6 +278,36 @@ pub struct Image {
 }
 
 pub type Jar = zip::ZipArchive<std::fs::File>;
+
+/// `TextureUtil.copyToBuffer`: with `GameSettings.anaglyph` on, every texture
+/// upload converts its pixels first (`TextureUtil.updateAnaglyph`, lines
+/// 262-301). Vanilla only does it while uploading, so the flag is read when
+/// the atlas is built (at startup) and toggling the option later leaves the
+/// already-uploaded textures alone, as in the game.
+static ANAGLYPH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_anaglyph(on: bool) {
+    ANAGLYPH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn anaglyph() -> bool {
+    ANAGLYPH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `TextureUtil.updateAnaglyph`, one level of a texture at a time: called
+/// where the level is handed to the GPU (the atlas mips, the animated frames,
+/// the GUI sheet), as `TextureUtil.copyToBuffer` does it per upload.
+pub fn anaglyph_tex(px: &mut [u8]) {
+    if !anaglyph() {
+        return;
+    }
+    for p in px.chunks_mut(4) {
+        let (r, g, b) = (p[0] as u32, p[1] as u32, p[2] as u32);
+        p[0] = ((r * 30 + g * 59 + b * 11) / 100) as u8;
+        p[1] = ((r * 30 + g * 70) / 100) as u8;
+        p[2] = ((r * 30 + b * 70) / 100) as u8;
+    }
+}
 
 pub fn read_png(jar: &mut Jar, path: &str) -> Result<Image, String> {
     let mut data = Vec::new();
@@ -403,8 +445,11 @@ impl Builder {
             for r in 0..s {
                 let d = (((oy + r) * aw + ox) * 4) as usize;
                 let sidx = (r * s * 4) as usize;
-                self.mips[level as usize][d..d + (s * 4) as usize]
-                    .copy_from_slice(&px[sidx..sidx + (s * 4) as usize]);
+                // `uploadTextureMipmap` converts each level as it uploads it,
+                // after `generateMipmapData` made it from the raw pixels.
+                let mut lev = px[sidx..sidx + (s * 4) as usize].to_vec();
+                anaglyph_tex(&mut lev);
+                self.mips[level as usize][d..d + (s * 4) as usize].copy_from_slice(&lev);
             }
             if s > 1 && level + 1 < MIP_LEVELS {
                 px = downsample(&px, s, transparent);
@@ -727,7 +772,11 @@ impl Atlas {
                 let s = (y * img.w * 4) as usize;
                 let d = (((oy + y) * UI_SIZE + ox) * 4) as usize;
                 let n = (img.w.min(UI_SIZE - ox) * 4) as usize;
-                ui[d..d + n].copy_from_slice(&img.rgba[s..s + n]);
+                // The GUI sheet is uploaded once, so `copyToBuffer` converts
+                // it here, level by level in vanilla's case.
+                let mut row = img.rgba[s..s + n].to_vec();
+                anaglyph_tex(&mut row);
+                ui[d..d + n].copy_from_slice(&row);
             }
         };
         blit(

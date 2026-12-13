@@ -6018,6 +6018,9 @@ impl Game {
         if n > 10 {
             n = 10;
         }
+        // EntityRenderer line 835: `RenderBlocks` reads
+        // `EntityRenderer.anaglyphEnable` while a chunk's mesh is built.
+        crate::render::mesher::rb::set_anaglyph(self.settings().anaglyph);
         self.pump_chunks();
         let t_pump = Instant::now();
         self.prof[0] += t_pump.duration_since(now).as_secs_f64();
@@ -6110,6 +6113,9 @@ impl Game {
         let eye_mat = self.player.eye_material(&self.world, eye);
 
         // --- Fog and sky colours (EntityRenderer.updateFogColor) ---
+        // EntityRenderer.anaglyph: the world is drawn once per eye, each with
+        // its own camera and colour mask (renderWorld).
+        let anaglyph = self.settings().anaglyph;
         let rd = self.render_distance as f32;
         let angle = self.celestial_angle(partial);
         let day = (math::cos(angle * math::PI * 2.0f32) * 2.0f32 + 0.5f32).clamp(0.0, 1.0);
@@ -6220,6 +6226,16 @@ impl Game {
             for c in &mut fog {
                 *c *= d;
             }
+        }
+        // EntityRenderer.updateFogColor, the anaglyph part: the clear and fog
+        // colours become the two eyes' greys.
+        if anaglyph {
+            let (r, g, b) = (fog[0], fog[1], fog[2]);
+            fog = [
+                (r * 30.0 + g * 59.0 + b * 11.0) / 100.0,
+                (r * 30.0 + g * 70.0) / 100.0,
+                (r * 30.0 + b * 70.0) / 100.0,
+            ];
         }
 
         // --- Fog range (EntityRenderer.setupFog) ---
@@ -6353,7 +6369,31 @@ impl Game {
             view = render::mul(&view, &render::rot_x(p.pitch));
             view = render::mul(&view, &render::rot_y(p.yaw + 180.0));
         }
-        let view_proj = render::mul(&proj, &view);
+        // EntityRenderer.setupCameraTransform's anaglyph offsets: 0.07 of the
+        // projection's width and 0.1 of a block between the two eyes.
+        let anaglyph_camera = |proj: &Mat4, view: &Mat4, field: i32| -> Mat4 {
+            let (px, mx) = (
+                -(field as f32 * 2.0 - 1.0) * 0.07,
+                (field as f32 * 2.0 - 1.0) * 0.1,
+            );
+            render::mul(
+                &render::mul(&render::translate(px, 0.0, 0.0), proj),
+                &render::mul(&render::translate(mx, 0.0, 0.0), view),
+            )
+        };
+        let view_proj = if anaglyph {
+            anaglyph_camera(&proj, &view, 0)
+        } else {
+            render::mul(&proj, &view)
+        };
+        // EntityRenderer.renderHand uses its own projection (fov 70) but the
+        // same anaglyph offsets.
+        let hand_p70 = render::perspective(70.0, aspect, 0.05, rd * 16.0 * 2.0);
+        let hand_proj = if anaglyph {
+            anaglyph_camera(&hand_p70, &shake, 0)
+        } else {
+            render::mul(&hand_p70, &shake)
+        };
         let tan = (fov.to_radians() * 0.5).tan();
         let row = |i: usize, s: f32| [view[i] * s, view[4 + i] * s, view[8 + i] * s, 0.0];
 
@@ -6452,7 +6492,7 @@ impl Game {
         }
         // ActiveRenderInfo.objectX/Y/Z: the screen centre on the near plane
         // (gluUnProject at depth 0), in camera-relative world space.
-        let portal_obj = {
+        let portal_obj_for = |view: &Mat4| -> [f32; 4] {
             let p = [0.0f32, 0.0, -0.05];
             let t = [view[12], view[13], view[14]];
             let d = [p[0] - t[0], p[1] - t[1], p[2] - t[2]];
@@ -6461,6 +6501,19 @@ impl Game {
                 *oc = view[c * 4] * d[0] + view[c * 4 + 1] * d[1] + view[c * 4 + 2] * d[2];
             }
             o
+        };
+        // The anaglyph field's modelview has the eye offset baked in, and
+        // `ActiveRenderInfo.updateRenderInfo` reads it back.
+        let portal_view = |field: i32| {
+            render::mul(
+                &render::translate((field as f32 * 2.0 - 1.0) * 0.1, 0.0, 0.0),
+                &view,
+            )
+        };
+        let portal_obj = if anaglyph {
+            portal_obj_for(&portal_view(0))
+        } else {
+            portal_obj_for(&view)
         };
         let portal_time = (self.started.elapsed().as_millis() % 700000) as f32 / 700000.0;
         let mut g = Globals {
@@ -6471,10 +6524,7 @@ impl Game {
             end_portal_rect: self.atlas.rects[self.atlas.end_portal as usize],
             view_proj,
             sky_rot: render::mul(&render::rot_y(-90.0), &render::rot_x(angle * 360.0)),
-            hand_proj: render::mul(
-                &render::perspective(70.0, aspect, 0.05, rd * 16.0 * 2.0),
-                &shake,
-            ),
+            hand_proj,
             cam_right: row(0, tan * aspect),
             cam_up: row(1, tan),
             cam_fwd: row(2, -1.0),
@@ -6509,6 +6559,17 @@ impl Game {
             lightmap: [[0.0; 4]; 256],
         };
         self.lightmap(&mut g.lightmap);
+        // The other eye: the same globals with its own camera (`anaglyph`
+        // draws the world twice, once per field).
+        let anaglyph_globals = if anaglyph {
+            let mut h = g;
+            h.view_proj = anaglyph_camera(&proj, &view, 1);
+            h.hand_proj = anaglyph_camera(&hand_p70, &shake, 1);
+            h.portal_obj = portal_obj_for(&portal_view(1));
+            Some(h)
+        } else {
+            None
+        };
 
         // GUI scale (ScaledResolution, "Auto").
         let scale = match &self.shell {
@@ -7889,6 +7950,7 @@ impl Game {
             ui_vignette,
             glint_rect: self.atlas.named("item_glint"),
             globals: &g,
+            anaglyph: anaglyph_globals.as_ref(),
             cam: eye,
             outline,
             fish_line: &fish_line,
@@ -7950,6 +8012,7 @@ pub fn draw_ui_only(
     };
     let frame = Frame {
         globals: &g,
+        anaglyph: None,
         cam: [0.0, -1000.0, 0.0],
         outline: None,
         fish_line: &[],

@@ -38,6 +38,34 @@ pub fn set_fancy(v: bool) -> bool {
     FANCY_GRAPHICS.swap(v, std::sync::atomic::Ordering::Relaxed) != v
 }
 
+/// `EntityRenderer.anaglyphEnable`, as `RenderBlocks` sees it while a chunk's
+/// mesh is built. `EntityRenderer` sets it from `GameSettings.anaglyph` at the
+/// start of every frame (line 835), so chunks built after the switch use it.
+static ANAGLYPH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_anaglyph(on: bool) {
+    ANAGLYPH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn anaglyph() -> bool {
+    ANAGLYPH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The colour conversion under `EntityRenderer.anaglyphEnable` (`RenderBlocks`
+/// lines 508-515, and the same block in a dozen of its renderers): red becomes
+/// the luma while green and blue keep the eye's own channel.
+pub fn anaglyph_color(c: [f32; 3]) -> [f32; 3] {
+    if !anaglyph() {
+        return c;
+    }
+    let (r, g, b) = (c[0], c[1], c[2]);
+    [
+        (r * 30.0 + g * 59.0 + b * 11.0) / 100.0,
+        (r * 30.0 + g * 70.0) / 100.0,
+        (r * 30.0 + b * 70.0) / 100.0,
+    ]
+}
+
 /// `IIcon` (a `TextureAtlasSprite`'s UV rectangle).
 #[derive(Clone, Copy, Debug)]
 pub struct Icon {
@@ -642,7 +670,10 @@ impl<'a, 'b> Rb<'a, 'b> {
 
     /// `RenderBlocks.renderStandardBlock`
     pub fn render_standard(&mut self, x: i32, y: i32, z: i32) -> bool {
-        let c = self.color_multiplier(x, y, z);
+        // `EntityRenderer.anaglyphEnable` converts the multiplier here (lines
+        // 3747-3758); every other block's multiplier is white, so this is
+        // where the conversion shows: grass, leaves and vines.
+        let c = anaglyph_color(self.color_multiplier(x, y, z));
         if ambient_occlusion() == 0 || block::info(self.id).light_value != 0 {
             self.std_flat(x, y, z, c[0], c[1], c[2])
         } else if self.partialRenderBounds {
@@ -5389,7 +5420,9 @@ impl<'a, 'b> Rb<'a, 'b> {
 impl<'a, 'b> Rb<'a, 'b> {
     /// `renderBlockCactus` / `renderBlockCactusImpl` (no anaglyph)
     pub fn render_block_cactus(&mut self, x: i32, y: i32, z: i32) -> bool {
-        let c = self.color_multiplier(x, y, z);
+        // RenderBlocks.renderBlockCactus applies `anaglyphEnable` too; the
+        // cactus' multiplier is white, so this is the identity.
+        let c = anaglyph_color(self.color_multiplier(x, y, z));
         let (var5, var6, var7) = (c[0], c[1], c[2]);
         let (var10, var11, var12, var13) = (0.5f32, 1.0f32, 0.8f32, 0.6f32);
         let var26 = 0.0625f32 as f64;
@@ -5724,7 +5757,7 @@ impl<'a, 'b> Rb<'a, 'b> {
         let var5 = 256;
         let b = self.mixed(x, y, z);
         self.bright = b;
-        let c = self.color_multiplier(x, y, z);
+        let c = anaglyph_color(self.color_multiplier(x, y, z));
         self.color(c[0], c[1], c[2]);
         let (var63, var64) = match self.overrideBlockTexture {
             Some(o) => (o, o),
@@ -6074,7 +6107,7 @@ impl<'a, 'b> Rb<'a, 'b> {
         let var5 = 256;
         let b = self.mixed(x, y, z);
         self.bright = b;
-        let c = self.color_multiplier(x, y, z);
+        let c = anaglyph_color(self.color_multiplier(x, y, z));
         self.color(c[0], c[1], c[2]);
         let (var65, var66) = match self.overrideBlockTexture {
             Some(o) => (o, o),
@@ -6370,7 +6403,7 @@ impl<'a, 'b> Rb<'a, 'b> {
     pub fn render_block_hopper(&mut self, x: i32, y: i32, z: i32) -> bool {
         let b = self.mixed(x, y, z);
         self.bright = b;
-        let c = self.color_multiplier(x, y, z);
+        let c = anaglyph_color(self.color_multiplier(x, y, z));
         self.color(c[0], c[1], c[2]);
         let var8 = self.meta & 7;
         let var9 = 0.625;
@@ -6378,7 +6411,7 @@ impl<'a, 'b> Rb<'a, 'b> {
         self.render_standard(x, y, z);
         let b = self.mixed(x, y, z);
         self.bright = b;
-        let c = self.color_multiplier(x, y, z);
+        let c = anaglyph_color(self.color_multiplier(x, y, z));
         self.color(c[0], c[1], c[2]);
         let var24 = Icon::new(self.atlas().named("hopper_outside"));
         let var25 = Icon::new(self.atlas().named("hopper_inside"));
